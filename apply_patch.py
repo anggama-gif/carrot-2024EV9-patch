@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Modular dual-git-pull patcher for KIA EV9 (2024, MV) on CarrotPilot (carrot-wip).
 
-Structure:
-  - Keeps /data/openpilot (ajouatom/openpilot carrot-wip) clean.
-  - Adds [패치 pull] button next to [git pull] in Carrot Web (:7000).
-  - Automatically re-applies EV9 patches after upstream [git pull].
-  - Does NOT lock /data/openpilot repo_lock during patch_git_pull so background
-    updater `git fetch` never blocks [패치 pull].
-  - Only removes `prebuilt` when compiled/C++/schema files actually change.
-  - Supports --check (dry-run anchor validation), --revert, and --ui-only.
-  - Runs py_compile verification and rolls back automatically on error.
+v0.2 includes:
+  1. Dual-Git-Pull UI hook ([패치 pull] button next to [git pull] in Carrot Web :7000)
+     - Does NOT hold /data/openpilot repo_lock (background git fetch never blocks).
+     - Preserves `prebuilt` for pure Python/web patches (no unnecessary C++ rebuild).
+     - Displays actual error detail in toast on failure.
+  2. Tanh Nonlinear Friction & Center Softening (latcontrol_torque.py)
+     - Ported from Golgory/carrot-ioniq5n-patch (v7.9.3), tuned for EV9.
+     - Pure Python default config (no C++ params_keys.h rebuild required).
+  3. 2nd-Order Critically Damped S-Curve Curvature Filter (controlsd.py)
+     - Ported from Golgory/carrot-ioniq5n-patch (v7.9.3), adapted to latest carrot-wip.
+     - Active in lane mode >= 30 km/h with bumpless sync and clip-rate clamping.
 """
 from __future__ import annotations
 
@@ -19,9 +21,17 @@ import py_compile
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.1.1"
+PATCH_VERSION = "v0.2"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
+
+# ---------------------------------------------------------------------------
+# User-tunable EV9 v0.2 Steering Defaults (pure Python, zero C++ rebuild)
+# ---------------------------------------------------------------------------
+# Tanh nonlinear friction scale (x0.01 m/s^2). 0 = OFF (stock), 25 = 0.25 m/s^2 (default).
+EV9_TANH_FRICTION_SCALE = 25
+# 2nd-order S-curve curvature filter mode. 0 = OFF (stock), 1 = normal (default), 2 = soft.
+EV9_SCURVE_MODE = 1
 
 # File extensions that do NOT require removing `prebuilt` marker / C++ rebuild
 NO_PREBUILT_EXTS = {".py", ".js", ".html", ".css", ".md", ".txt", ".json"}
@@ -80,7 +90,7 @@ DISPATCHER_AFTER_GITPULL_NEW = f'''      result = jobs.result_from_log(job, rc, 
       jobs.finish(job, ok=rc3 == 0, result=jobs.result_from_log(job, rc3))
       return'''
 
-# Legacy v0.1 lock line so --revert cleanly removes it when upgrading from v0.1 -> v0.1.1
+# Legacy v0.1 lock line so upgrades cleanly remove it
 DISPATCHER_LOCK_OLD = (
     '  return (action.startswith("git_") and action != "git_log") or action == "rebuild_all" or ('
 )
@@ -160,10 +170,147 @@ PATCH_PULL_JS = f"""// [{PATCH_MARKER}] Separate Patch Git Pull UI button handle
 
 
 # ---------------------------------------------------------------------------
-# 2. EV9 Custom Logic / UI Patches (add modules here as we build them)
+# 2. EV9 v0.2 Steering Module A: Tanh Nonlinear Friction (latcontrol_torque.py)
 # ---------------------------------------------------------------------------
-# Each entry: (relative_path, [(label, op_fn), ...])
-EV9_MODULAR_PATCHES: list[tuple[str, list]] = []
+LATTORQUE_INIT_ANCHOR = "    self.friction_default = self.torque_params.friction"
+LATTORQUE_INIT_ADD = f"    self._tanh_fric_scale = {EV9_TANH_FRICTION_SCALE * 0.01:.4f}  # [{PATCH_MARKER}_V02_TANH_INIT]"
+
+LATTORQUE_PARAM_ANCHOR = "      self.lateralTorqueCustom = lateralTorqueCustom"
+LATTORQUE_PARAM_ADD = f"""      self._tanh_fric_scale = max(0.0, min(1.0, {EV9_TANH_FRICTION_SCALE} * 0.01))  # [{PATCH_MARKER}_V02_TANH_PARAM]"""
+
+LATTORQUE_FF_OLD = """        ff = self.torque_from_lateral_accel(LatControlInputs(gravity_adjusted_lateral_accel, roll_compensation, CS.vEgo, CS.aEgo), self.torque_params,
+                                            friction_input, lateral_accel_deadzone, friction_compensation=True,
+                                            gravity_adjusted=True)"""
+LATTORQUE_FF_NEW = f"""        if getattr(self, "_tanh_fric_scale", 0.0) > 0.0:  # [{PATCH_MARKER}_V02_TANH_FF]
+          ff = self.torque_from_lateral_accel(LatControlInputs(gravity_adjusted_lateral_accel, roll_compensation, CS.vEgo, CS.aEgo), self.torque_params,
+                                              0.0, 0.0, friction_compensation=False,
+                                              gravity_adjusted=True)
+          _e = float(friction_input) if math.isfinite(friction_input) else 0.0
+          _v = max(0.0, float(CS.vEgo)) if math.isfinite(CS.vEgo) else 0.0
+          _spd_frac = min(1.0, _v / 8.33)
+          _s_base = float(self._tanh_fric_scale)
+          _s = max(min(_s_base, 0.06), _s_base * _spd_frac, 1e-3)
+          _dz_floor = 0.008 + 0.022 * _spd_frac
+          _dz = max(float(lateral_accel_deadzone), _dz_floor) if math.isfinite(lateral_accel_deadzone) else _dz_floor
+          _em = abs(_e)
+          _soft_gate = (_em * _em) / (_em * _em + _dz * _dz)
+          ff += float(self.torque_params.friction) * math.tanh(_e / _s) * _soft_gate
+          # Speed-gated straight-road center P-noise attenuation ONLY above 43 km/h (12..18 m/s ramp, max -35%).
+          # Zero attenuation below 43 km/h so low-speed traffic-jam steering authority is 100% preserved.
+          _hi_w = 0.0 if _v <= 12.0 else (1.0 if _v >= 18.0 else (_v - 12.0) / 6.0)
+          if _hi_w > 0.0:
+            _pe_gate = (_em * _em) / (_em * _em + 0.0016)
+            pid_log.error = float(pid_log.error * (1.0 - _hi_w * 0.35 * (1.0 - _pe_gate)))
+        else:
+          ff = self.torque_from_lateral_accel(LatControlInputs(gravity_adjusted_lateral_accel, roll_compensation, CS.vEgo, CS.aEgo), self.torque_params,
+                                              friction_input, lateral_accel_deadzone, friction_compensation=True,
+                                              gravity_adjusted=True)"""
+
+
+# ---------------------------------------------------------------------------
+# 3. EV9 v0.2 Steering Module B: 2nd-Order S-Curve Curvature Filter (controlsd.py)
+# ---------------------------------------------------------------------------
+CONTROLSD_SCURVE_INIT_ANCHOR = "    self.carrot_controls = CarrotControls(self.CP)"
+CONTROLSD_SCURVE_INIT_ADD = f"""    self._scurve_curv = 0.0  # [{PATCH_MARKER}_V02_SCURVE_INIT]
+    self._scurve_curv_rate = 0.0
+    self._scurve_mode = {EV9_SCURVE_MODE}
+    self._scurve_prev_lanefull = None"""
+
+CONTROLSD_SCURVE_FN_OLD = """    def smooth_value(val, prev_val, tau):
+      alpha = 1 - np.exp(-DT_CTRL / tau) if tau > 0 else 1
+      return alpha * val + (1 - alpha) * prev_val
+
+    if not CC.latActive:
+      new_desired_curvature = self.curvature
+    elif uses_steering(parallax):
+      new_desired_curvature = parallax.parallaxCurvature
+    elif self.is_vw_meb:"""
+
+CONTROLSD_SCURVE_FN_NEW = f"""    def smooth_value(val, prev_val, tau):
+      alpha = 1 - np.exp(-DT_CTRL / tau) if tau > 0 else 1
+      return alpha * val + (1 - alpha) * prev_val
+
+    # [{PATCH_MARKER}_V02_SCURVE_FN] 2nd-order critically damped (zeta=1.0, 0% overshoot) S-curve filter
+    _sc_mode = getattr(self, "_scurve_mode", {EV9_SCURVE_MODE})
+    if getattr(self, "_scurve_prev_lanefull", None) != self.lanefull_mode_enabled:
+      self._scurve_curv = float(getattr(self, "desired_curvature", 0.0))
+      self._scurve_curv_rate = 0.0
+      self._scurve_prev_lanefull = self.lanefull_mode_enabled
+
+    def smooth_scurve(target, prev_val, tau, mode):
+      if mode <= 0:
+        out = smooth_value(target, prev_val, tau)
+        self._scurve_curv = float(out)
+        self._scurve_curv_rate = 0.0
+        return out
+      min_tau = 0.05 if mode == 1 else 0.06
+      eff_tau = max(float(tau), min_tau) if (math.isfinite(tau) and float(tau) < 10.0) else min_tau
+      omega = (2.0 if mode == 1 else 1.5) / eff_tau
+      if omega * DT_CTRL > 0.5:
+        omega = 0.5 / DT_CTRL
+      _fb_curv = float(prev_val) if math.isfinite(prev_val) else (
+        float(self.curvature) if math.isfinite(getattr(self, "curvature", 0.0)) else 0.0
+      )
+      _cur_x = getattr(self, "_scurve_curv", math.nan)
+      x = _cur_x if math.isfinite(_cur_x) else _fb_curv
+      _cur_v = getattr(self, "_scurve_curv_rate", 0.0)
+      v = _cur_v if math.isfinite(_cur_v) else 0.0
+      t_val = float(target) if math.isfinite(target) else x
+      a = omega * omega * (t_val - x) - 2.0 * omega * v
+      v = v + a * DT_CTRL
+      x = x + v * DT_CTRL
+      self._scurve_curv = x
+      self._scurve_curv_rate = v
+      return x
+
+    if not CC.latActive:
+      new_desired_curvature = self.curvature
+      self._scurve_curv = float(self.curvature) if math.isfinite(self.curvature) else 0.0
+      self._scurve_curv_rate = 0.0
+    elif uses_steering(parallax):
+      new_desired_curvature = parallax.parallaxCurvature
+      self._scurve_curv = float(parallax.parallaxCurvature) if math.isfinite(parallax.parallaxCurvature) else 0.0
+      self._scurve_curv_rate = 0.0
+    elif self.is_vw_meb:"""
+
+CONTROLSD_SCURVE_USE_OLD = """      if len(lat_plan.curvatures) == 0:
+        new_desired_curvature = self.curvature
+      else:
+        curvature = get_lag_adjusted_curvature(self.CP, CS.vEgo, lat_plan.psis, lat_plan.curvatures, steer_actuator_delay + lat_smooth_seconds, lat_plan.distances)
+        new_desired_curvature = smooth_value(curvature, self.desired_curvature, lat_smooth_seconds)
+    else:
+      target_curvature = model_v2.action.desiredCurvature
+      laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature)
+      new_desired_curvature = smooth_value(target_curvature, self.desired_curvature, laneless_tau)
+
+    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)"""
+
+CONTROLSD_SCURVE_USE_NEW = f"""      if len(lat_plan.curvatures) == 0:  # [{PATCH_MARKER}_V02_SCURVE_USE]
+        new_desired_curvature = self.curvature
+        self._scurve_curv = float(self.curvature) if math.isfinite(self.curvature) else 0.0
+        self._scurve_curv_rate = 0.0
+      else:
+        curvature = get_lag_adjusted_curvature(self.CP, CS.vEgo, lat_plan.psis, lat_plan.curvatures, steer_actuator_delay + lat_smooth_seconds, lat_plan.distances)
+        _sc_v_ok = math.isfinite(CS.vEgo) and float(CS.vEgo) >= 8.33
+        _sc_m_ln = getattr(self, "_scurve_mode", {EV9_SCURVE_MODE}) if _sc_v_ok else 0
+        new_desired_curvature = smooth_scurve(curvature, self.desired_curvature, lat_smooth_seconds, _sc_m_ln)
+    else:
+      target_curvature = model_v2.action.desiredCurvature
+      laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature)
+      # Keep stock 1st-order smooth_value in laneless mode with NaN/tau guards & bumpless sync.
+      _ll_t = float(target_curvature) if math.isfinite(target_curvature) else (
+        float(self.desired_curvature) if math.isfinite(getattr(self, "desired_curvature", 0.0)) else 0.0
+      )
+      _ll_tau = float(laneless_tau) if (math.isfinite(laneless_tau) and float(laneless_tau) >= 0.0) else 0.10
+      new_desired_curvature = smooth_scurve(_ll_t, self.desired_curvature, _ll_tau, 0)
+
+    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
+    if getattr(self, "_scurve_mode", 0) > 0 and math.isfinite(self.desired_curvature) and math.isfinite(new_desired_curvature):
+      if abs(self.desired_curvature - new_desired_curvature) > 1e-9:
+        if (new_desired_curvature > self.desired_curvature and getattr(self, "_scurve_curv_rate", 0.0) > 0.0) or (
+            new_desired_curvature < self.desired_curvature and getattr(self, "_scurve_curv_rate", 0.0) < 0.0):
+          self._scurve_curv_rate = 0.0
+        self._scurve_curv = float(self.desired_curvature)"""
 
 
 # ---------------------------------------------------------------------------
@@ -220,12 +367,32 @@ def build_ui_plan(repo: Path) -> list[tuple[Path, list]]:
     ]
 
 
+def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
+    return [
+        (
+            repo / "openpilot/selfdrive/controls/lib/latcontrol_torque.py",
+            [
+                ("lattorque:tanh_init", lambda t: insert_after(t, LATTORQUE_INIT_ANCHOR, LATTORQUE_INIT_ADD, f"[{PATCH_MARKER}_V02_TANH_INIT]")),
+                ("lattorque:tanh_param", lambda t: insert_after(t, LATTORQUE_PARAM_ANCHOR, LATTORQUE_PARAM_ADD, f"[{PATCH_MARKER}_V02_TANH_PARAM]")),
+                ("lattorque:tanh_ff", lambda t: replace_once(t, LATTORQUE_FF_OLD, LATTORQUE_FF_NEW, f"[{PATCH_MARKER}_V02_TANH_FF]")),
+            ],
+        ),
+        (
+            repo / "openpilot/selfdrive/controls/controlsd.py",
+            [
+                ("controlsd:scurve_init", lambda t: insert_after(t, CONTROLSD_SCURVE_INIT_ANCHOR, CONTROLSD_SCURVE_INIT_ADD, f"[{PATCH_MARKER}_V02_SCURVE_INIT]")),
+                ("controlsd:scurve_fn", lambda t: replace_once(t, CONTROLSD_SCURVE_FN_OLD, CONTROLSD_SCURVE_FN_NEW, f"[{PATCH_MARKER}_V02_SCURVE_FN]")),
+                ("controlsd:scurve_use", lambda t: replace_once(t, CONTROLSD_SCURVE_USE_OLD, CONTROLSD_SCURVE_USE_NEW, f"[{PATCH_MARKER}_V02_SCURVE_USE]")),
+            ],
+        ),
+    ]
+
+
 def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
     print(f"[EV9 CarrotPilot Patch {PATCH_VERSION}] repo={repo} ui_only={ui_only} check_only={check_only}")
     plan = build_ui_plan(repo)
     if not ui_only:
-        for rel_path, ops in EV9_MODULAR_PATCHES:
-            plan.append((repo / rel_path, ops))
+        plan.extend(build_ev9_modular_plan(repo))
 
     backups: dict[Path, str] = {}
     changed_py: list[Path] = []
@@ -268,7 +435,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             prebuilt.unlink()
             print("  [CLEAN] removed prebuilt marker (compiled files changed)")
         elif not check_only:
-            print("  [SKIP] prebuilt preserved (web/Python-only patch)")
+            print("  [SKIP] prebuilt preserved (pure Python/web patch)")
 
     except Exception as exc:
         errors.append(str(exc))
@@ -282,8 +449,8 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
 
 
 def revert_all(repo: Path) -> int:
-    print(f"[EV9 CarrotPilot Patch {PATCH_VERSION}] reverting UI hook on {repo}")
-    ui_reverts = [
+    print(f"[EV9 CarrotPilot Patch {PATCH_VERSION}] reverting all EV9 patches on {repo}")
+    reverts = [
         (
             repo / "openpilot/selfdrive/carrot/server/features/tools/actions.py",
             lambda t: t.replace("\n" + ACTIONS_ADD, "") if ACTIONS_ADD in t else t,
@@ -302,8 +469,25 @@ def revert_all(repo: Path) -> int:
                 INDEX_BTN_NEW, INDEX_BTN_ANCHOR,
             )[0],
         ),
+        (
+            repo / "openpilot/selfdrive/controls/lib/latcontrol_torque.py",
+            lambda t: revert_replace(
+                t.replace("\n" + LATTORQUE_PARAM_ADD, "").replace("\n" + LATTORQUE_INIT_ADD, ""),
+                LATTORQUE_FF_NEW, LATTORQUE_FF_OLD,
+            )[0],
+        ),
+        (
+            repo / "openpilot/selfdrive/controls/controlsd.py",
+            lambda t: revert_replace(
+                revert_replace(
+                    t.replace("\n" + CONTROLSD_SCURVE_INIT_ADD, ""),
+                    CONTROLSD_SCURVE_USE_NEW, CONTROLSD_SCURVE_USE_OLD,
+                )[0],
+                CONTROLSD_SCURVE_FN_NEW, CONTROLSD_SCURVE_FN_OLD,
+            )[0],
+        ),
     ]
-    for path, fn in ui_reverts:
+    for path, fn in reverts:
         if path.exists():
             orig = path.read_text(encoding="utf-8")
             updated = fn(orig)
@@ -323,7 +507,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="KIA EV9 (MV) CarrotPilot modular patcher")
     parser.add_argument("--repo", default="/data/openpilot", help="Path to openpilot repo")
     parser.add_argument("--check", action="store_true", help="Validate anchors without modifying files")
-    parser.add_argument("--revert", action="store_true", help="Revert EV9 patch UI hook")
+    parser.add_argument("--revert", action="store_true", help="Revert EV9 patches and UI hook")
     parser.add_argument("--ui-only", action="store_true", help="Only install/keep the [패치 pull] UI hook")
     args = parser.parse_args()
 
