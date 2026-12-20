@@ -21,7 +21,7 @@ import py_compile
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.2"
+PATCH_VERSION = "v0.2.1"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -216,17 +216,17 @@ CONTROLSD_SCURVE_INIT_ADD = f"""    self._scurve_curv = 0.0  # [{PATCH_MARKER}_V
     self._scurve_mode = {EV9_SCURVE_MODE}
     self._scurve_prev_lanefull = None"""
 
-CONTROLSD_SCURVE_FN_OLD = """    def smooth_value(val, prev_val, tau):
+def _scurve_fn_pair(parallax_cond: str) -> tuple[str, str]:
+    old = f"""    def smooth_value(val, prev_val, tau):
       alpha = 1 - np.exp(-DT_CTRL / tau) if tau > 0 else 1
       return alpha * val + (1 - alpha) * prev_val
 
     if not CC.latActive:
       new_desired_curvature = self.curvature
-    elif uses_steering(parallax):
+    elif {parallax_cond}:
       new_desired_curvature = parallax.parallaxCurvature
     elif self.is_vw_meb:"""
-
-CONTROLSD_SCURVE_FN_NEW = f"""    def smooth_value(val, prev_val, tau):
+    new = f"""    def smooth_value(val, prev_val, tau):
       alpha = 1 - np.exp(-DT_CTRL / tau) if tau > 0 else 1
       return alpha * val + (1 - alpha) * prev_val
 
@@ -267,11 +267,35 @@ CONTROLSD_SCURVE_FN_NEW = f"""    def smooth_value(val, prev_val, tau):
       new_desired_curvature = self.curvature
       self._scurve_curv = float(self.curvature) if math.isfinite(self.curvature) else 0.0
       self._scurve_curv_rate = 0.0
-    elif uses_steering(parallax):
+    elif {parallax_cond}:
       new_desired_curvature = parallax.parallaxCurvature
       self._scurve_curv = float(parallax.parallaxCurvature) if math.isfinite(parallax.parallaxCurvature) else 0.0
       self._scurve_curv_rate = 0.0
     elif self.is_vw_meb:"""
+    return old, new
+
+
+CONTROLSD_SCURVE_FN_PAIRS = [
+    _scurve_fn_pair("uses_steering(parallax)"),
+    _scurve_fn_pair("parallax is not None and parallax.parallaxMode == 2"),
+]
+
+
+def apply_scurve_fn(text: str) -> tuple[str, str]:
+    check_str = f"[{PATCH_MARKER}_V02_SCURVE_FN]"
+    if check_str in text:
+        return text, "already"
+    for old, new in CONTROLSD_SCURVE_FN_PAIRS:
+        if old in text:
+            return text.replace(old, new, 1), "applied"
+    raise ValueError("pattern not found: controlsd smooth_value block (neither uses_steering nor parallaxMode==2)")
+
+
+def revert_scurve_fn(text: str) -> str:
+    for old, new in CONTROLSD_SCURVE_FN_PAIRS:
+        if new in text:
+            return text.replace(new, old, 1)
+    return text
 
 CONTROLSD_SCURVE_USE_OLD = """      if len(lat_plan.curvatures) == 0:
         new_desired_curvature = self.curvature
@@ -381,7 +405,7 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
             repo / "openpilot/selfdrive/controls/controlsd.py",
             [
                 ("controlsd:scurve_init", lambda t: insert_after(t, CONTROLSD_SCURVE_INIT_ANCHOR, CONTROLSD_SCURVE_INIT_ADD, f"[{PATCH_MARKER}_V02_SCURVE_INIT]")),
-                ("controlsd:scurve_fn", lambda t: replace_once(t, CONTROLSD_SCURVE_FN_OLD, CONTROLSD_SCURVE_FN_NEW, f"[{PATCH_MARKER}_V02_SCURVE_FN]")),
+                ("controlsd:scurve_fn", apply_scurve_fn),
                 ("controlsd:scurve_use", lambda t: replace_once(t, CONTROLSD_SCURVE_USE_OLD, CONTROLSD_SCURVE_USE_NEW, f"[{PATCH_MARKER}_V02_SCURVE_USE]")),
             ],
         ),
@@ -478,13 +502,12 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "openpilot/selfdrive/controls/controlsd.py",
-            lambda t: revert_replace(
+            lambda t: revert_scurve_fn(
                 revert_replace(
                     t.replace("\n" + CONTROLSD_SCURVE_INIT_ADD, ""),
                     CONTROLSD_SCURVE_USE_NEW, CONTROLSD_SCURVE_USE_OLD,
-                )[0],
-                CONTROLSD_SCURVE_FN_NEW, CONTROLSD_SCURVE_FN_OLD,
-            )[0],
+                )[0]
+            ),
         ),
     ]
     for path, fn in reverts:
