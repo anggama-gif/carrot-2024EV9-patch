@@ -12,7 +12,16 @@ KIA 2024 EV9 (MV) 전용 **CarrotPilot (`ajouatom/openpilot`, `carrot-wip`)** �
 bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-patch/main/install_on_comma.sh)
 ```
 
+## Tailscale VPN 독립 설치 (코바파일럿 방식, `/data/tailscale` 영구 분리)
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-patch/main/setup_tailscale.sh)
+```
+- 최초 1회 로그인: `/data/tailscale/tailscale_service.sh login`
+- 상태/끄기: `/data/tailscale/tailscale_service.sh status` | `stop` (`vpn_off` 유지)
+- 당근웹 VPN 접속: `http://<100.x.x.x>:7000` (`git pull`/`패치 pull` 후에도 로그인·IP 유지)
+
 ## 버전 이력
+- **`v0.3`**: 독립 유저스페이스 Tailscale VPN 설치 스크립트(`setup_tailscale.sh`) 추가 — `/data/openpilot` 바깥(`/data/tailscale/`) 영구 보관, `vpn_off` 수동 끄기 기억, `@reboot` 자동 실행.
 - **`v0.2.2`**: `controlsd.py` `parallax` 조건문 정규식 매칭으로 `uses_steering` / `parallaxMode == 2` / `parallaxMode in (...)` 등 모든 `carrot-wip` 버전 자동 호환.
 - **`v0.2.1`**: `controlsd.py` S-커브 앵커 구버전(`parallax.parallaxMode == 2`)·신버전(`uses_steering(parallax)`) 동시 호환.
 - **`v0.2`**: 핸들 조향 탄젠트(`tanh`) 비선형 마찰 보정(`latcontrol_torque.py`, 기본 `25 = 0.25 m/s²`, 고속 직선 P 오차 `-35%` 완화) + 2차 임계감쇠 S-커브 곡률 필터(`controlsd.py`, 모드 `1`, 차선 모드 `≥ 30 km/h`) 추가 (`Golgory/carrot-ioniq5n-patch` v7.9.3 기반, 최신 `carrot-wip` 앵커 대응, 순수 Python 무재빌드).
