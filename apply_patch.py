@@ -18,10 +18,11 @@ from __future__ import annotations
 import argparse
 import os
 import py_compile
+import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.2.1"
+PATCH_VERSION = "v0.2.2"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -216,21 +217,18 @@ CONTROLSD_SCURVE_INIT_ADD = f"""    self._scurve_curv = 0.0  # [{PATCH_MARKER}_V
     self._scurve_mode = {EV9_SCURVE_MODE}
     self._scurve_prev_lanefull = None"""
 
-def _scurve_fn_pair(parallax_cond: str) -> tuple[str, str]:
-    old = f"""    def smooth_value(val, prev_val, tau):
-      alpha = 1 - np.exp(-DT_CTRL / tau) if tau > 0 else 1
-      return alpha * val + (1 - alpha) * prev_val
+CONTROLSD_SCURVE_FN_RE = re.compile(
+    r"(    def smooth_value\(val, prev_val, tau\):\n"
+    r"      alpha = 1 - np\.exp\(-DT_CTRL / tau\) if tau > 0 else 1\n"
+    r"      return alpha \* val \+ \(1 - alpha\) \* prev_val\n\n)"
+    r"(    if not CC\.latActive:\n"
+    r"      new_desired_curvature = self\.curvature\n)"
+    r"(    elif [^\n]*parallax[^\n]*:\n"
+    r"      new_desired_curvature = parallax\.parallaxCurvature\n)"
+    r"(    elif self\.is_vw_meb:)"
+)
 
-    if not CC.latActive:
-      new_desired_curvature = self.curvature
-    elif {parallax_cond}:
-      new_desired_curvature = parallax.parallaxCurvature
-    elif self.is_vw_meb:"""
-    new = f"""    def smooth_value(val, prev_val, tau):
-      alpha = 1 - np.exp(-DT_CTRL / tau) if tau > 0 else 1
-      return alpha * val + (1 - alpha) * prev_val
-
-    # [{PATCH_MARKER}_V02_SCURVE_FN] 2nd-order critically damped (zeta=1.0, 0% overshoot) S-curve filter
+CONTROLSD_SCURVE_FN_BODY = f"""    # [{PATCH_MARKER}_V02_SCURVE_FN] 2nd-order critically damped (zeta=1.0, 0% overshoot) S-curve filter
     _sc_mode = getattr(self, "_scurve_mode", {EV9_SCURVE_MODE})
     if getattr(self, "_scurve_prev_lanefull", None) != self.lanefull_mode_enabled:
       self._scurve_curv = float(getattr(self, "desired_curvature", 0.0))
@@ -263,39 +261,50 @@ def _scurve_fn_pair(parallax_cond: str) -> tuple[str, str]:
       self._scurve_curv_rate = v
       return x
 
-    if not CC.latActive:
-      new_desired_curvature = self.curvature
-      self._scurve_curv = float(self.curvature) if math.isfinite(self.curvature) else 0.0
-      self._scurve_curv_rate = 0.0
-    elif {parallax_cond}:
-      new_desired_curvature = parallax.parallaxCurvature
-      self._scurve_curv = float(parallax.parallaxCurvature) if math.isfinite(parallax.parallaxCurvature) else 0.0
-      self._scurve_curv_rate = 0.0
-    elif self.is_vw_meb:"""
-    return old, new
+"""
 
-
-CONTROLSD_SCURVE_FN_PAIRS = [
-    _scurve_fn_pair("uses_steering(parallax)"),
-    _scurve_fn_pair("parallax is not None and parallax.parallaxMode == 2"),
-]
+CONTROLSD_SCURVE_RESET_CURV = """      self._scurve_curv = float(self.curvature) if math.isfinite(self.curvature) else 0.0
+      self._scurve_curv_rate = 0.0
+"""
+CONTROLSD_SCURVE_RESET_PARALLAX = """      self._scurve_curv = float(parallax.parallaxCurvature) if math.isfinite(parallax.parallaxCurvature) else 0.0
+      self._scurve_curv_rate = 0.0
+"""
 
 
 def apply_scurve_fn(text: str) -> tuple[str, str]:
     check_str = f"[{PATCH_MARKER}_V02_SCURVE_FN]"
     if check_str in text:
         return text, "already"
-    for old, new in CONTROLSD_SCURVE_FN_PAIRS:
-        if old in text:
-            return text.replace(old, new, 1), "applied"
-    raise ValueError("pattern not found: controlsd smooth_value block (neither uses_steering nor parallaxMode==2)")
+    m = CONTROLSD_SCURVE_FN_RE.search(text)
+    if not m:
+        raise ValueError("pattern not found: controlsd smooth_value/parallax block")
+    new_chunk = (
+        m.group(1)
+        + CONTROLSD_SCURVE_FN_BODY
+        + m.group(2)
+        + CONTROLSD_SCURVE_RESET_CURV
+        + m.group(3)
+        + CONTROLSD_SCURVE_RESET_PARALLAX
+        + m.group(4)
+    )
+    return text[:m.start()] + new_chunk + text[m.end():], "applied"
 
 
 def revert_scurve_fn(text: str) -> str:
-    for old, new in CONTROLSD_SCURVE_FN_PAIRS:
-        if new in text:
-            return text.replace(new, old, 1)
-    return text
+    rev_re = re.compile(
+        r"(    def smooth_value\(val, prev_val, tau\):\n"
+        r"      alpha = 1 - np\.exp\(-DT_CTRL / tau\) if tau > 0 else 1\n"
+        r"      return alpha \* val \+ \(1 - alpha\) \* prev_val\n\n)"
+        + re.escape(CONTROLSD_SCURVE_FN_BODY)
+        + r"(    if not CC\.latActive:\n"
+        r"      new_desired_curvature = self\.curvature\n)"
+        + re.escape(CONTROLSD_SCURVE_RESET_CURV)
+        + r"(    elif [^\n]*parallax[^\n]*:\n"
+        r"      new_desired_curvature = parallax\.parallaxCurvature\n)"
+        + re.escape(CONTROLSD_SCURVE_RESET_PARALLAX)
+        + r"(    elif self\.is_vw_meb:)"
+    )
+    return rev_re.sub(lambda m: m.group(1) + m.group(2) + m.group(3) + m.group(4), text, count=1)
 
 CONTROLSD_SCURVE_USE_OLD = """      if len(lat_plan.curvatures) == 0:
         new_desired_curvature = self.curvature

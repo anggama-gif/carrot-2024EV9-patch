@@ -13,6 +13,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 ```
 
 ## 버전 이력
+- **`v0.2.2`**: `controlsd.py` `parallax` 조건문 정규식 매칭으로 `uses_steering` / `parallaxMode == 2` / `parallaxMode in (...)` 등 모든 `carrot-wip` 버전 자동 호환.
 - **`v0.2.1`**: `controlsd.py` S-커브 앵커 구버전(`parallax.parallaxMode == 2`)·신버전(`uses_steering(parallax)`) 동시 호환.
 - **`v0.2`**: 핸들 조향 탄젠트(`tanh`) 비선형 마찰 보정(`latcontrol_torque.py`, 기본 `25 = 0.25 m/s²`, 고속 직선 P 오차 `-35%` 완화) + 2차 임계감쇠 S-커브 곡률 필터(`controlsd.py`, 모드 `1`, 차선 모드 `≥ 30 km/h`) 추가 (`Golgory/carrot-ioniq5n-patch` v7.9.3 기반, 최신 `carrot-wip` 앵커 대응, 순수 Python 무재빌드).
 - **`v0.1.1`**: 백그라운드 `git fetch` 중에도 `[패치 pull]`이 막히지 않도록 `repo_lock` 해제, 웹/Python 전용 패치 시 `prebuilt` 유지(불필요한 재빌드 방지), 실패 토스트에 실제 오류 내용 표시.
