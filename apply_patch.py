@@ -5,6 +5,9 @@ Structure:
   - Keeps /data/openpilot (ajouatom/openpilot carrot-wip) clean.
   - Adds [패치 pull] button next to [git pull] in Carrot Web (:7000).
   - Automatically re-applies EV9 patches after upstream [git pull].
+  - Does NOT lock /data/openpilot repo_lock during patch_git_pull so background
+    updater `git fetch` never blocks [패치 pull].
+  - Only removes `prebuilt` when compiled/C++/schema files actually change.
   - Supports --check (dry-run anchor validation), --revert, and --ui-only.
   - Runs py_compile verification and rolls back automatically on error.
 """
@@ -16,23 +19,18 @@ import py_compile
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.1"
+PATCH_VERSION = "v0.1.1"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
+
+# File extensions that do NOT require removing `prebuilt` marker / C++ rebuild
+NO_PREBUILT_EXTS = {".py", ".js", ".html", ".css", ".md", ".txt", ".json"}
 
 # ---------------------------------------------------------------------------
 # 1. CarrotPilot Web UI "[패치 pull]" button + backend action
 # ---------------------------------------------------------------------------
 ACTIONS_ANCHOR = '  "git_pull",'
 ACTIONS_ADD = f'  "patch_git_pull",  # [{PATCH_MARKER}]'
-
-DISPATCHER_LOCK_OLD = (
-    '  return (action.startswith("git_") and action != "git_log") or action == "rebuild_all" or ('
-)
-DISPATCHER_LOCK_NEW = (
-    '  return (action.startswith("git_") and action != "git_log") '
-    f'or action in ("rebuild_all", "patch_git_pull") or (  # [{PATCH_MARKER}_LOCK]'
-)
 
 DISPATCHER_AFTER_GITPULL_ANCHOR = (
     '      result = jobs.result_from_log(job, rc, update_summary=update_summary, '
@@ -82,6 +80,15 @@ DISPATCHER_AFTER_GITPULL_NEW = f'''      result = jobs.result_from_log(job, rc, 
       jobs.finish(job, ok=rc3 == 0, result=jobs.result_from_log(job, rc3))
       return'''
 
+# Legacy v0.1 lock line so --revert cleanly removes it when upgrading from v0.1 -> v0.1.1
+DISPATCHER_LOCK_OLD = (
+    '  return (action.startswith("git_") and action != "git_log") or action == "rebuild_all" or ('
+)
+DISPATCHER_LOCK_V01 = (
+    '  return (action.startswith("git_") and action != "git_log") '
+    f'or action in ("rebuild_all", "patch_git_pull") or (  # [{PATCH_MARKER}_LOCK]'
+)
+
 INDEX_BTN_ANCHOR = """              <button id="btnGitPull" class="btn git-pull-btn" type="button">
                 <span>git pull</span>
                 <span id="gitPullBadge" class="git-pull-btn__badge" hidden aria-label="pending commits">0</span>
@@ -95,7 +102,7 @@ INDEX_BTN_NEW = INDEX_BTN_ANCHOR + """
 INDEX_SCRIPT_ANCHOR = "</body>"
 INDEX_SCRIPT_NEW = '  <script src="/js/patch_pull.js" defer></script>\n</body>'
 
-PATCH_PULL_JS = f"""// [{PATCH_MARKER}] Separate Patch Git Pull UI button handler
+PATCH_PULL_JS = f"""// [{PATCH_MARKER}] Separate Patch Git Pull UI button handler ({PATCH_VERSION})
 (function () {{
   function initPatchPull() {{
     const btn = document.getElementById("btnPatchGitPull");
@@ -122,14 +129,15 @@ PATCH_PULL_JS = f"""// [{PATCH_MARKER}] Separate Patch Git Pull UI button handle
           const job = await jr.json();
           if (job.done) {{
             const ok = Boolean(job.status === "done" && (job.result ? job.result.ok : job.ok));
-            const log = (job.log || "").slice(-600);
+            const log = (job.log || "").trim();
+            const errDetail = (job.error || (job.result && job.result.error) || log.split("\\n").slice(-2).join(" / ") || "").slice(0, 120);
             const msg = ok
-              ? "EV9 패치 적용 완료! (C++/스키마 변경 시 재부팅 1회 필요)"
-              : "EV9 패치 적용 실패! 로그를 확인하세요.";
+              ? "EV9 패치 적용 완료! ({PATCH_VERSION})"
+              : "EV9 패치 실패: " + (errDetail || "로그 확인 필요");
             if (typeof window.showAppToast === "function") {{
               window.showAppToast(msg);
             }} else {{
-              alert(msg + "\\n\\n" + log);
+              alert(msg + (log ? "\\n\\n" + log.slice(-600) : ""));
             }}
             break;
           }}
@@ -177,6 +185,12 @@ def replace_once(text: str, old: str, new: str, check_str: str) -> tuple[str, st
     return text.replace(old, new, 1), "applied"
 
 
+def remove_legacy_lock(text: str) -> tuple[str, str]:
+    if DISPATCHER_LOCK_V01 in text:
+        return text.replace(DISPATCHER_LOCK_V01, DISPATCHER_LOCK_OLD, 1), "removed_v01_lock"
+    return text, "clean"
+
+
 def revert_replace(text: str, new: str, old: str) -> tuple[str, str]:
     if new in text:
         return text.replace(new, old, 1), "reverted"
@@ -192,7 +206,7 @@ def build_ui_plan(repo: Path) -> list[tuple[Path, list]]:
         (
             repo / "openpilot/selfdrive/carrot/server/features/tools/dispatcher.py",
             [
-                ("dispatcher:repo_lock", lambda t: replace_once(t, DISPATCHER_LOCK_OLD, DISPATCHER_LOCK_NEW, f"[{PATCH_MARKER}_LOCK]")),
+                ("dispatcher:no_repo_lock", remove_legacy_lock),
                 ("dispatcher:patch_git_pull", lambda t: replace_once(t, DISPATCHER_AFTER_GITPULL_ANCHOR, DISPATCHER_AFTER_GITPULL_NEW, f"[{PATCH_MARKER}_HOOK]")),
             ],
         ),
@@ -215,6 +229,7 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
 
     backups: dict[Path, str] = {}
     changed_py: list[Path] = []
+    needs_rebuild = False
     errors: list[str] = []
 
     try:
@@ -231,6 +246,8 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 path.write_text(updated, encoding="utf-8")
                 if path.suffix == ".py":
                     changed_py.append(path)
+                if path.suffix.lower() not in NO_PREBUILT_EXTS:
+                    needs_rebuild = True
 
         js_path = repo / "openpilot/selfdrive/carrot/web/js/patch_pull.js"
         if not check_only:
@@ -247,9 +264,11 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
                 print(f"  [VERIFY] py_compile ok -> {py_f.name}")
 
         prebuilt = repo / "prebuilt"
-        if not check_only and prebuilt.exists():
+        if not check_only and needs_rebuild and prebuilt.exists():
             prebuilt.unlink()
-            print("  [CLEAN] removed prebuilt marker")
+            print("  [CLEAN] removed prebuilt marker (compiled files changed)")
+        elif not check_only:
+            print("  [SKIP] prebuilt preserved (web/Python-only patch)")
 
     except Exception as exc:
         errors.append(str(exc))
@@ -273,7 +292,7 @@ def revert_all(repo: Path) -> int:
             repo / "openpilot/selfdrive/carrot/server/features/tools/dispatcher.py",
             lambda t: revert_replace(
                 revert_replace(t, DISPATCHER_AFTER_GITPULL_NEW, DISPATCHER_AFTER_GITPULL_ANCHOR)[0],
-                DISPATCHER_LOCK_NEW, DISPATCHER_LOCK_OLD,
+                DISPATCHER_LOCK_V01, DISPATCHER_LOCK_OLD,
             )[0],
         ),
         (
