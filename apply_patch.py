@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.2.2"
+PATCH_VERSION = "v0.3.1"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -41,7 +41,11 @@ NO_PREBUILT_EXTS = {".py", ".js", ".html", ".css", ".md", ".txt", ".json"}
 # 1. CarrotPilot Web UI "[패치 pull]" button + backend action
 # ---------------------------------------------------------------------------
 ACTIONS_ANCHOR = '  "git_pull",'
-ACTIONS_ADD = f'  "patch_git_pull",  # [{PATCH_MARKER}]'
+ACTIONS_ADD = (
+    f'  "patch_git_pull",  # [{PATCH_MARKER}]\n'
+    f'  "tailscale_status",  # [{PATCH_MARKER}_TS]\n'
+    f'  "tailscale_toggle",  # [{PATCH_MARKER}_TS]'
+)
 
 DISPATCHER_AFTER_GITPULL_ANCHOR = (
     '      result = jobs.result_from_log(job, rc, update_summary=update_summary, '
@@ -89,6 +93,61 @@ DISPATCHER_AFTER_GITPULL_NEW = f'''      result = jobs.result_from_log(job, rc, 
       jobs.append(job, f"\\n$ python3 {{patch_dir}}/apply_patch.py --repo {{repo_dir}}\\n")
       rc3 = await jobs.stream_exec(job, ["python3", os.path.join(patch_dir, "apply_patch.py"), "--repo", repo_dir], cwd=repo_dir, timeout=60)
       jobs.finish(job, ok=rc3 == 0, result=jobs.result_from_log(job, rc3))
+      return
+
+    if action == "tailscale_status":  # [{PATCH_MARKER}_TS_STATUS]
+      svc = "/data/tailscale/tailscale_service.sh"
+      if not os.path.exists(svc):
+        jobs.finish(job, ok=True, result={{"ok": True, "state": "NOT_INSTALLED", "ipv4": "-", "host": "-", "vpn_off": False}})
+        return
+      rc_ts, out_ts = await jobs.capture_exec(["bash", svc, "status"], cwd="/data", timeout=10)
+      raw = (out_ts or "").strip()
+      jobs.append(job, raw + "\\n")
+      state, ipv4, host = "OFF", "-", "-"
+      for tok in raw.split():
+        if tok.startswith("state="):
+          state = tok.split("=", 1)[1]
+        elif tok.startswith("ipv4="):
+          ipv4 = tok.split("=", 1)[1]
+        elif tok.startswith("host="):
+          host = tok.split("=", 1)[1]
+      vpn_off = os.path.exists("/data/tailscale/vpn_off")
+      jobs.finish(job, ok=rc_ts == 0, result={{"ok": rc_ts == 0, "state": state, "ipv4": ipv4, "host": host, "vpn_off": vpn_off, "out": raw}})
+      return
+
+    if action == "tailscale_toggle":  # [{PATCH_MARKER}_TS_TOGGLE]
+      svc = "/data/tailscale/tailscale_service.sh"
+      if not os.path.exists(svc):
+        jobs.finish(job, ok=False, result={{"ok": False, "error": "Tailscale 미설치 (/data/tailscale 없음)"}})
+        return
+      mode = str(body.get("mode") or "").strip().lower()
+      via_vpn = bool(body.get("via_vpn"))
+      if mode == "off" and via_vpn:
+        msg = "VPN 접속 중에는 끌 수 없습니다 (같은 Wi-Fi에서 변경)"
+        jobs.finish(job, ok=False, result={{"ok": False, "error": msg}}, error=msg)
+        return
+      if mode == "off":
+        rc_ts = await jobs.stream_exec(job, ["bash", svc, "stop"], cwd="/data", timeout=20)
+      elif mode == "on":
+        if os.path.exists("/data/tailscale/vpn_off"):
+          try:
+            os.remove("/data/tailscale/vpn_off")
+          except OSError:
+            pass
+        rc_ts = await jobs.stream_exec(job, ["bash", svc, "start"], cwd="/data", timeout=25)
+      else:
+        jobs.finish(job, ok=False, result={{"ok": False, "error": f"invalid mode: {{mode}}"}})
+        return
+      rc_st, out_st = await jobs.capture_exec(["bash", svc, "status"], cwd="/data", timeout=10)
+      raw = (out_st or "").strip()
+      jobs.append(job, raw + "\\n")
+      state, ipv4 = "OFF", "-"
+      for tok in raw.split():
+        if tok.startswith("state="):
+          state = tok.split("=", 1)[1]
+        elif tok.startswith("ipv4="):
+          ipv4 = tok.split("=", 1)[1]
+      jobs.finish(job, ok=rc_ts == 0, result={{"ok": rc_ts == 0, "state": state, "ipv4": ipv4, "out": raw}})
       return'''
 
 # Legacy v0.1 lock line so upgrades cleanly remove it
@@ -108,6 +167,12 @@ INDEX_BTN_ANCHOR = """              <button id="btnGitPull" class="btn git-pull-
 INDEX_BTN_NEW = INDEX_BTN_ANCHOR + """
               <button id="btnPatchGitPull" class="btn" type="button" title="EV9 별도 패치 Git Pull">
                 <span>패치 pull</span>
+              </button>"""
+
+INDEX_TS_BTN_ANCHOR = '              <button id="btnGitResetRepo" class="btn btn--danger">reset repo</button>'
+INDEX_TS_BTN_NEW = INDEX_TS_BTN_ANCHOR + """
+              <button id="btnTailscaleToggle" class="btn" type="button" title="Tailscale VPN ON/OFF">
+                <span id="tailscaleBtnText">VPN 확인 중...</span>
               </button>"""
 
 INDEX_SCRIPT_ANCHOR = "</body>"
@@ -161,10 +226,112 @@ PATCH_PULL_JS = f"""// [{PATCH_MARKER}] Separate Patch Git Pull UI button handle
       }}
     }});
   }}
-  if (document.readyState === "loading") {{
-    document.addEventListener("DOMContentLoaded", initPatchPull);
-  }} else {{
+  function isTailnetHost() {{
+    const h = (window.location.hostname || "").toLowerCase();
+    if (h.endsWith(".ts.net")) return true;
+    const m = h.match(/^100\.(\d+)\.(\d+)\.(\d+)$/);
+    if (m) {{
+      const b = Number(m[1]);
+      return b >= 64 && b <= 127;
+    }}
+    return false;
+  }}
+
+  function toastMsg(msg) {{
+    if (typeof window.showAppToast === "function") {{
+      window.showAppToast(msg);
+    }} else {{
+      alert(msg);
+    }}
+  }}
+
+  async function runToolJob(action, payload) {{
+    const res = await fetch("/api/tools/start", {{
+      method: "POST",
+      headers: {{ "Content-Type": "application/json" }},
+      body: JSON.stringify(Object.assign({{ action }}, payload || {{}})),
+    }});
+    const data = await res.json();
+    if (!data.ok || !data.job_id) throw new Error(data.error || action + " failed");
+    for (let i = 0; i < 60; i++) {{
+      await new Promise((r) => setTimeout(r, 500));
+      const jr = await fetch(`/api/tools/job?id=${{encodeURIComponent(data.job_id)}}`, {{ cache: "no-store" }});
+      const job = await jr.json();
+      if (job.done) return job;
+    }}
+    throw new Error(action + " timeout");
+  }}
+
+  function renderTailscaleBtn(btn, lbl, state, ipv4) {{
+    const running = state === "Running";
+    btn.dataset.tsRunning = running ? "1" : "0";
+    if (state === "NOT_INSTALLED") {{
+      lbl.textContent = "VPN 미설치";
+      btn.style.borderColor = "";
+    }} else if (running) {{
+      lbl.textContent = `VPN ON (${{ipv4 && ipv4 !== "-" ? ipv4 : "연결됨"}})`;
+      btn.style.borderColor = "#22c55e";
+    }} else {{
+      lbl.textContent = "VPN OFF";
+      btn.style.borderColor = "#ef4444";
+    }}
+  }}
+
+  function initTailscaleBtn() {{
+    const btn = document.getElementById("btnTailscaleToggle");
+    const lbl = document.getElementById("tailscaleBtnText");
+    if (!btn || !lbl || btn.dataset.tsBound) return;
+    btn.dataset.tsBound = "1";
+
+    const refresh = async () => {{
+      try {{
+        const job = await runToolJob("tailscale_status");
+        const r = job.result || {{}};
+        renderTailscaleBtn(btn, lbl, r.state || "OFF", r.ipv4 || "-");
+      }} catch (_) {{
+        lbl.textContent = "VPN 상태오류";
+      }}
+    }};
+    refresh();
+
+    btn.addEventListener("click", async () => {{
+      if (btn.disabled) return;
+      const isOn = btn.dataset.tsRunning === "1";
+      const targetMode = isOn ? "off" : "on";
+      const viaVpn = isTailnetHost();
+      if (targetMode === "off" && viaVpn) {{
+        toastMsg("VPN 접속 중에는 끌 수 없습니다 (같은 Wi-Fi에서 변경)");
+        return;
+      }}
+      btn.disabled = true;
+      lbl.textContent = targetMode === "on" ? "VPN 켜는 중..." : "VPN 끄는 중...";
+      try {{
+        const job = await runToolJob("tailscale_toggle", {{ mode: targetMode, via_vpn: viaVpn }});
+        const r = job.result || {{}};
+        if (job.status === "done" && r.ok) {{
+          renderTailscaleBtn(btn, lbl, r.state || (targetMode === "on" ? "Running" : "OFF"), r.ipv4 || "-");
+          toastMsg(targetMode === "on" ? `Tailscale ON (${{r.ipv4 || "-"}})` : "Tailscale OFF (재부팅 후 유지)");
+        }} else {{
+          toastMsg("VPN 전환 실패: " + (job.error || r.error || "로그 확인"));
+          await refresh();
+        }}
+      }} catch (err) {{
+        toastMsg("VPN 오류: " + (err?.message || err));
+        await refresh();
+      }} finally {{
+        btn.disabled = false;
+      }}
+    }});
+  }}
+
+  const initAll = () => {{
     initPatchPull();
+    initTailscaleBtn();
+  }};
+  if (document.readyState === "loading") {{
+    document.addEventListener("DOMContentLoaded", initAll);
+  }} else {{
+    initAll();
   }}
 }})();
 """
@@ -394,6 +561,7 @@ def build_ui_plan(repo: Path) -> list[tuple[Path, list]]:
             repo / "openpilot/selfdrive/carrot/web/index.html",
             [
                 ("index:btnPatchGitPull", lambda t: replace_once(t, INDEX_BTN_ANCHOR, INDEX_BTN_NEW, 'id="btnPatchGitPull"')),
+                ("index:btnTailscaleToggle", lambda t: replace_once(t, INDEX_TS_BTN_ANCHOR, INDEX_TS_BTN_NEW, 'id="btnTailscaleToggle"')),
                 ("index:patch_pull.js", lambda t: replace_once(t, INDEX_SCRIPT_ANCHOR, INDEX_SCRIPT_NEW, '/js/patch_pull.js')),
             ],
         ),
@@ -486,7 +654,10 @@ def revert_all(repo: Path) -> int:
     reverts = [
         (
             repo / "openpilot/selfdrive/carrot/server/features/tools/actions.py",
-            lambda t: t.replace("\n" + ACTIONS_ADD, "") if ACTIONS_ADD in t else t,
+            lambda t: (
+                t.replace("\n" + ACTIONS_ADD, "")
+                .replace(f'\n  "patch_git_pull",  # [{PATCH_MARKER}]', "")
+            ),
         ),
         (
             repo / "openpilot/selfdrive/carrot/server/features/tools/dispatcher.py",
@@ -498,7 +669,10 @@ def revert_all(repo: Path) -> int:
         (
             repo / "openpilot/selfdrive/carrot/web/index.html",
             lambda t: revert_replace(
-                revert_replace(t, INDEX_SCRIPT_NEW, INDEX_SCRIPT_ANCHOR)[0],
+                revert_replace(
+                    revert_replace(t, INDEX_SCRIPT_NEW, INDEX_SCRIPT_ANCHOR)[0],
+                    INDEX_TS_BTN_NEW, INDEX_TS_BTN_ANCHOR,
+                )[0],
                 INDEX_BTN_NEW, INDEX_BTN_ANCHOR,
             )[0],
         ),

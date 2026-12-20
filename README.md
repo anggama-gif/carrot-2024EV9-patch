@@ -21,6 +21,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - 당근웹 VPN 접속: `http://<100.x.x.x>:7000` (`git pull`/`패치 pull` 후에도 로그인·IP 유지)
 
 ## 버전 이력
+- **`v0.3.1`**: 당근웹 `도구` → `Git Commands`에 **`Tailscale VPN ON/OFF + 현재 IP 표시` 버튼** 추가 (VPN 주소로 접속 중일 때 끄기 차단 안전 가드 포함, 순수 Python/JS 무재빌드).
 - **`v0.3`**: 독립 유저스페이스 Tailscale VPN 설치 스크립트(`setup_tailscale.sh`) 추가 — `/data/openpilot` 바깥(`/data/tailscale/`) 영구 보관, `vpn_off` 수동 끄기 기억, `@reboot` 자동 실행.
 - **`v0.2.2`**: `controlsd.py` `parallax` 조건문 정규식 매칭으로 `uses_steering` / `parallaxMode == 2` / `parallaxMode in (...)` 등 모든 `carrot-wip` 버전 자동 호환.
 - **`v0.2.1`**: `controlsd.py` S-커브 앵커 구버전(`parallax.parallaxMode == 2`)·신버전(`uses_steering(parallax)`) 동시 호환.
