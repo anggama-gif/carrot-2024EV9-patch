@@ -50,3 +50,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 ## v0.4.5 (`eco`/`bump` 감속 배지 제거 — `hud_renderer.py` 추가)
 - **`hud_renderer.py`**: 경로 우측의 **`eco`·`bump`·`vturn` 감속/오버라이드 배지** 제거 (`vNAVI`는 그대로 유지)
   - `v0.4.4`(`고속` 라벨), `v0.4.3`(초록 기어 박스), `v0.4.2`(하단 곡선 + 차간거리 `2`), `v0.4.1`(당근맨 제거 + 코바 핸들), `v0.3.1`(Tailscale VPN), `v0.2.2`(조향 패치), `v0.1.1`(`패치 pull`) 그대로 유지
+
+## v0.4.6 (알림 2줄 겹침 수정 + 긴 제목 한 줄 단축 — `alert_renderer.py` 단독)
+- **`alert_renderer.py`**:
+  - `line_height`: `0.86` → `1.12` (한글 세로 겹침 해소)
+  - 제목·부제 간격: `last_line_h -= 4` → `last_line_h += 6`
+  - 긴 제목 한 줄 단축: `좌측/우측 차선이 안전한지 확인하세요` → `좌측/우측 차선 확인`, `핸들을 잡아주세요 :` → `핸들을 잡아주세요`
+  - 단독 원복: `git -C /data/openpilot checkout -- openpilot/selfdrive/ui/mici/onroad/alert_renderer.py`

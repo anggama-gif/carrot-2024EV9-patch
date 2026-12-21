@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.4.5"
+PATCH_VERSION = "v0.4.6"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -715,6 +715,32 @@ HUD_MODE_TEXT_NEW = f"    pass  # [{PATCH_MARKER}_V044_HIDE_MODE_TEXT] driving m
 HUD_DECEL_BADGE_OLD = "      if ov.active and not ov_is_curve:"
 HUD_DECEL_BADGE_NEW = f"      if False:  # [{PATCH_MARKER}_V045_HIDE_DECEL_BADGE] eco/bump decel badge removed"
 
+# ---------------------------------------------------------------------------
+# 10. EV9 v0.4.6 UI Module G: Fix Alert 2-Line Overlap + Shorten Long Titles
+#     (alert_renderer.py only; pure display tweak, no event/sound/timer change)
+# ---------------------------------------------------------------------------
+ALERT_LH_OLD = """    self._alert_text1_label = UnifiedLabel(text="", font_size=ALERT_FONT_BIG, font_weight=FontWeight.DISPLAY, line_height=0.86,
+                                           letter_spacing=-0.02)
+    self._alert_text2_label = UnifiedLabel(text="", font_size=ALERT_FONT_SMALL, font_weight=FontWeight.ROMAN, line_height=0.86,
+                                           letter_spacing=0.025)"""
+ALERT_LH_NEW = f"""    self._alert_text1_label = UnifiedLabel(text="", font_size=ALERT_FONT_BIG, font_weight=FontWeight.DISPLAY, line_height=1.12,  # [{PATCH_MARKER}_V046_ALERT_LH]
+                                           letter_spacing=-0.02)
+    self._alert_text2_label = UnifiedLabel(text="", font_size=ALERT_FONT_SMALL, font_weight=FontWeight.ROMAN, line_height=1.12,
+                                           letter_spacing=0.025)"""
+
+ALERT_TEXT1_OLD = "    alert_text1 = alert.text1.lower().replace('calibrating: ', 'calibrating:\\n')"
+ALERT_TEXT1_NEW = f"""    alert_text1 = alert.text1.lower().replace('calibrating: ', 'calibrating:\\n')  # [{PATCH_MARKER}_V046_ALERT_SHORT]
+    for _long, _short in (
+      ('좌측 차선이 안전한지 확인하세요', '좌측 차선 확인'),
+      ('우측 차선이 안전한지 확인하세요', '우측 차선 확인'),
+      ('핸들을 잡아주세요 :', '핸들을 잡아주세요'),
+      ('핸들을 잡아주세요:', '핸들을 잡아주세요'),
+    ):
+      alert_text1 = alert_text1.replace(_long, _short)"""
+
+ALERT_GAP_OLD = "      last_line_h -= 4"
+ALERT_GAP_NEW = f"      last_line_h += 6  # [{PATCH_MARKER}_V046_ALERT_GAP]"
+
 
 def insert_after(text: str, anchor: str, addition: str, check_str: str) -> tuple[str, str]:
     if check_str in text:
@@ -796,6 +822,14 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("hud:hide_gear_box", lambda t: replace_once(t, HUD_GEAR_BOX_OLD, HUD_GEAR_BOX_NEW, f"[{PATCH_MARKER}_V043_HIDE_GEAR_BOX]")),
                 ("hud:hide_mode_text", lambda t: replace_once(t, HUD_MODE_TEXT_OLD, HUD_MODE_TEXT_NEW, f"[{PATCH_MARKER}_V044_HIDE_MODE_TEXT]")),
                 ("hud:hide_decel_badge", lambda t: replace_once(t, HUD_DECEL_BADGE_OLD, HUD_DECEL_BADGE_NEW, f"[{PATCH_MARKER}_V045_HIDE_DECEL_BADGE]")),
+            ],
+        ),
+        (
+            repo / "openpilot/selfdrive/ui/mici/onroad/alert_renderer.py",
+            [
+                ("alert:line_height", lambda t: replace_once(t, ALERT_LH_OLD, ALERT_LH_NEW, f"[{PATCH_MARKER}_V046_ALERT_LH]")),
+                ("alert:shorten_text1", lambda t: replace_once(t, ALERT_TEXT1_OLD, ALERT_TEXT1_NEW, f"[{PATCH_MARKER}_V046_ALERT_SHORT]")),
+                ("alert:line_gap", lambda t: replace_once(t, ALERT_GAP_OLD, ALERT_GAP_NEW, f"[{PATCH_MARKER}_V046_ALERT_GAP]")),
             ],
         ),
     ]
@@ -944,6 +978,16 @@ def revert_all(repo: Path) -> int:
                     HUD_MODE_TEXT_NEW, HUD_MODE_TEXT_OLD,
                 )[0],
                 HUD_DECEL_BADGE_NEW, HUD_DECEL_BADGE_OLD,
+            )[0],
+        ),
+        (
+            repo / "openpilot/selfdrive/ui/mici/onroad/alert_renderer.py",
+            lambda t: revert_replace(
+                revert_replace(
+                    revert_replace(t, ALERT_GAP_NEW, ALERT_GAP_OLD)[0],
+                    ALERT_TEXT1_NEW, ALERT_TEXT1_OLD,
+                )[0],
+                ALERT_LH_NEW, ALERT_LH_OLD,
             )[0],
         ),
     ]
