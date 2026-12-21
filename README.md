@@ -38,3 +38,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 ## v0.4.2 (하단 흰색 곡선 배경 제거 — `hud_renderer.py` 추가)
 - **`hud_renderer.py`**: 하단 속도 패널의 흰색 곡선 배경 이미지(`images/speed_bg.png`) + **차간거리 숫자(`2`)** 제거 (속도 숫자는 그대로 유지)
   - `v0.4.1`(당근맨 제거 + 코바 핸들), `v0.3.1`(Tailscale VPN), `v0.2.2`(조향 패치), `v0.1.1`(`패치 pull`) 그대로 유지
+
+## v0.4.3 (초록 테두리 기어 박스 제거 — `hud_renderer.py` 추가)
+- **`hud_renderer.py`**: 우측 하단 **초록 테두리 기어 박스(`P`/`D`/`R`/`N`)** 제거
+  - `v0.4.2`(하단 곡선 + 차간거리 `2` 제거), `v0.4.1`(당근맨 제거 + 코바 핸들), `v0.3.1`(Tailscale VPN), `v0.2.2`(조향 패치), `v0.1.1`(`패치 pull`) 그대로 유지

@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.4.2"
+PATCH_VERSION = "v0.4.3"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -674,6 +674,26 @@ HUD_SPEED_BG_NEW = f"    pass  # [{PATCH_MARKER}_V042_HIDE_SPEED_BG] speed_bg.pn
 HUD_GAP_OLD = """    draw_text_ui_style(gap_text, gap_center_x, gap_center_y, gap_font, rl.WHITE, font=self._font_display, border_width=1.0, shadow_offset=3.0, align="center", y_offset=0.0)"""
 HUD_GAP_NEW = f"    pass  # [{PATCH_MARKER}_V042_HIDE_GAP] cruise gap number removed"
 
+# ---------------------------------------------------------------------------
+# 7. EV9 v0.4.3 UI Module D: Remove Green-Bordered Gear Box (hud_renderer.py)
+#    Hides the P/D/R/N gear box on the bottom-right of the speed panel.
+# ---------------------------------------------------------------------------
+HUD_GEAR_BOX_OLD = """    # Fill (dark) + border (green)
+    rl.draw_rectangle_rounded(rl.Rectangle(box_x, box_y, box_w, box_h), 0.2, 8, rl.Color(0, 0, 0, 120))
+    rl.draw_rectangle_rounded_lines_ex(rl.Rectangle(box_x, box_y, box_w, box_h), 0.2, 8, 3, rl.Color(0, 255, 0, 230))
+
+    gear_font = 44
+    gear_size = measure_text_cached(self._font_display, gear, gear_font)
+    rl.draw_text_ex(
+      self._font_display,
+      gear,
+      rl.Vector2(box_x + (box_w - gear_size.x) * 0.5, box_y + (box_h - gear_size.y) * 0.5),
+      gear_font,
+      0,
+      rl.WHITE,
+    )"""
+HUD_GEAR_BOX_NEW = f"    pass  # [{PATCH_MARKER}_V043_HIDE_GEAR_BOX] green gear box removed"
+
 
 def insert_after(text: str, anchor: str, addition: str, check_str: str) -> tuple[str, str]:
     if check_str in text:
@@ -752,6 +772,7 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("hud:kova_wheel_draw", lambda t: replace_once(t, HUD_WHEEL_ICON_OLD, HUD_WHEEL_ICON_NEW, f"[{PATCH_MARKER}_V04_KOVA_WHEEL_DRAW]")),
                 ("hud:hide_speed_bg", lambda t: replace_once(t, HUD_SPEED_BG_OLD, HUD_SPEED_BG_NEW, f"[{PATCH_MARKER}_V042_HIDE_SPEED_BG]")),
                 ("hud:hide_gap", lambda t: replace_once(t, HUD_GAP_OLD, HUD_GAP_NEW, f"[{PATCH_MARKER}_V042_HIDE_GAP]")),
+                ("hud:hide_gear_box", lambda t: replace_once(t, HUD_GEAR_BOX_OLD, HUD_GEAR_BOX_NEW, f"[{PATCH_MARKER}_V043_HIDE_GEAR_BOX]")),
             ],
         ),
     ]
@@ -885,12 +906,15 @@ def revert_all(repo: Path) -> int:
             lambda t: revert_replace(
                 revert_replace(
                     revert_replace(
-                        t.replace("\n" + HUD_WHEEL_INIT_ADD, ""),
-                        HUD_WHEEL_ICON_NEW, HUD_WHEEL_ICON_OLD,
+                        revert_replace(
+                            t.replace("\n" + HUD_WHEEL_INIT_ADD, ""),
+                            HUD_WHEEL_ICON_NEW, HUD_WHEEL_ICON_OLD,
+                        )[0],
+                        HUD_SPEED_BG_NEW, HUD_SPEED_BG_OLD,
                     )[0],
-                    HUD_SPEED_BG_NEW, HUD_SPEED_BG_OLD,
+                    HUD_GAP_NEW, HUD_GAP_OLD,
                 )[0],
-                HUD_GAP_NEW, HUD_GAP_OLD,
+                HUD_GEAR_BOX_NEW, HUD_GEAR_BOX_OLD,
             )[0],
         ),
     ]
