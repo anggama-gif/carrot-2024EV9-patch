@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.3.1"
+PATCH_VERSION = "v0.4.1"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -229,7 +229,7 @@ PATCH_PULL_JS = f"""// [{PATCH_MARKER}] Separate Patch Git Pull UI button handle
   function isTailnetHost() {{
     const h = (window.location.hostname || "").toLowerCase();
     if (h.endsWith(".ts.net")) return true;
-    const m = h.match(/^100\.(\d+)\.(\d+)\.(\d+)$/);
+    const m = h.match(/^100\\.(\\d+)\\.(\\d+)\\.(\\d+)$/);
     if (m) {{
       const b = Number(m[1]);
       return b >= 64 && b <= 127;
@@ -516,6 +516,155 @@ CONTROLSD_SCURVE_USE_NEW = f"""      if len(lat_plan.curvatures) == 0:  # [{PATC
 # ---------------------------------------------------------------------------
 # Patch helpers
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# 4. EV9 v0.4.1 UI Module A: KovaPilot-Style DM Status Icon (driver_state.py)
+#    Pure visual upgrade: green/orange awareness color feedback, pitch+10 deg /
+#    natural yaw pose bias, and 0.1s smooth fade. Standard DM safety timers,
+#    lockout, and warning sounds remain completely untouched.
+# ---------------------------------------------------------------------------
+ARV_HIDE_DM_OLD = "    self._driver_state_renderer.draw_onroad(self.rect, alert_to_render is not None)"
+ARV_HIDE_DM_NEW = f"    pass  # [{PATCH_MARKER}_V04_HIDE_DM_ICON] DM icon hidden; background DM safety monitoring preserved"
+
+DM_AWARENESS_OLD = "  AWARENESS_UNFULL_PERCENT = 100.0"
+DM_AWARENESS_NEW = f"  AWARENESS_UNFULL_PERCENT = 95.0  # [{PATCH_MARKER}_V041_DM_KOVA_AWARE]"
+
+DM_FILTERS_OLD = """    self._fade_filter = FirstOrderFilter(0.0, 0.05, 1 / gui_app.target_fps)
+    self._color_fade_filter = FirstOrderFilter(1.0, 0.05, 1 / gui_app.target_fps) # 1.0 = full green, 0.0 = full orange"""
+DM_FILTERS_NEW = f"""    self._fade_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)  # [{PATCH_MARKER}_V041_DM_KOVA_FILTER]
+    self._color_fade_filter = FirstOrderFilter(1.0, 0.1, 1 / gui_app.target_fps)  # 1.0 = full green, 0.0 = full orange"""
+
+DM_CONE_OLD = """      if not self._lines:
+        rl.draw_texture_pro(
+          self._dm_cone,
+          source_rect,
+          dest_rect,
+          rl.Vector2(dest_rect.width / 2, dest_rect.height / 2),
+          self._rotation_filter.x - 90,
+          rl.Color(255, 255, 255, int(255 * self._fade_filter.x * (1 - self._looking_center_filter.x))),
+        )
+
+        rl.draw_texture_ex(
+          self._dm_center,
+          (int(self._rect.x + (self._rect.width - self._dm_center.width) / 2),
+           int(self._rect.y + (self._rect.height - self._dm_center.height) / 2)),
+          0,
+          1.0,
+          rl.Color(255, 255, 255, int(255 * self._fade_filter.x * self._looking_center_filter.x)),
+        )"""
+DM_CONE_NEW = f"""      if not self._lines:  # [{PATCH_MARKER}_V041_DM_KOVA_CONE]
+        _g = self._color_fade_filter.update(0.0 if self._awareness_unfull else 1.0)
+        _cr = int(255 * (1.0 - _g) + 0 * _g)
+        _cg = int(115 * (1.0 - _g) + 255 * _g)
+        _cb = int(0 * (1.0 - _g) + 64 * _g)
+        rl.draw_texture_pro(
+          self._dm_cone,
+          source_rect,
+          dest_rect,
+          rl.Vector2(dest_rect.width / 2, dest_rect.height / 2),
+          self._rotation_filter.x - 90,
+          rl.Color(_cr, _cg, _cb, int(255 * self._fade_filter.x)),
+        )"""
+
+DM_POSE_OLD = """    self._face_pitch = dm_state.visionPolicyState.pose.pitch + math.radians(6) # calib or DM pose is not accurate, add a fake upward pitch to bias forward
+    self._face_yaw = -dm_state.visionPolicyState.pose.yaw # undo sign flip in face_orientation_from_model to match UI convention"""
+DM_POSE_NEW = f"""    self._face_pitch = dm_state.visionPolicyState.pose.pitch + math.radians(10)  # [{PATCH_MARKER}_V041_DM_KOVA_POSE]
+    self._face_yaw = (dm_state.visionPolicyState.pose.yaw - 0.075) * (1 if self._is_rhd else -1)"""
+
+DM_ROT_OLD = "    rotation = math.degrees(math.atan2(pitch, yaw))"
+DM_ROT_NEW = f"    rotation = math.degrees(math.atan2(pitch * 2, yaw))  # [{PATCH_MARKER}_V041_DM_KOVA_ROT] reduce yaw sensitivity"
+
+
+# ---------------------------------------------------------------------------
+# 5. EV9 v0.4 UI Module B: KovaPilot-Style Steering Wheel Icon (hud_renderer.py)
+#    Fixed 52x52 stock wheel.png, no CarrotMan cap / no torque 1.5x zoom,
+#    green (0,255,64) iff actually steering (excl. preEnabled), orange (255,115,0)
+#    on steerRequired, white/dimmed otherwise, 0.1s smooth transitions.
+# ---------------------------------------------------------------------------
+HUD_WHEEL_INIT_ANCHOR = "    self._wheel_y_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)"
+HUD_WHEEL_INIT_ADD = f"""    self._txt_kova_wheel: rl.Texture = gui_app.texture('icons_mici/wheel.png', 52, 52)  # [{PATCH_MARKER}_V04_KOVA_WHEEL_INIT]
+    self._kova_wheel_steers_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
+    self._kova_wheel_critical_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
+    self._kova_wheel_engaged_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
+    self._kova_wheel_angle_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)"""
+
+HUD_WHEEL_ICON_OLD = """  def _draw_steering_wheel_icon(self, wheel_txt, pos_x: int, pos_y: int) -> None:
+    rotation = -ui_state.sm['carState'].steeringAngleDeg
+
+    torque_val = abs(self._torque_filter.x)
+    # 토크가 0.5 넘어가면 휠 아이콘을 서서히 1.5배까지 키우기
+    scale = float(np.interp(torque_val, [0.5, 1.0], [1.0, 1.5]))
+    scaled_width = wheel_txt.width * scale
+    scaled_height = wheel_txt.height * scale
+
+    turn_intent_margin = 25 * scale
+    self._turn_intent.render(rl.Rectangle(
+      pos_x - scaled_width / 2 - turn_intent_margin,
+      pos_y - scaled_height / 2 - turn_intent_margin,
+      scaled_width + turn_intent_margin * 2,
+      scaled_height + turn_intent_margin * 2,
+    ))
+
+    src_rect = rl.Rectangle(0, 0, wheel_txt.width, wheel_txt.height)
+    dest_rect = rl.Rectangle(pos_x, pos_y, scaled_width, scaled_height)
+    origin = (scaled_width / 2, scaled_height / 2)
+
+    if ui_state.lat_active:
+      # 토크 정도에 따라 녹색 -> 주황색 블렌딩
+      green_color = rl.Color(0, 255, 0, int(self._wheel_alpha_filter.x))
+      orange_color = rl.Color(255, 115, 0, int(self._wheel_alpha_filter.x))
+      blend_factor = float(np.clip((torque_val - 0.75) * 4.0, 0.0, 1.0))
+      wheel_color = blend_colors(green_color, orange_color, blend_factor)
+    else:
+      wheel_color = rl.Color(230, 230, 230, int(self._wheel_alpha_filter.x))
+
+    rl.draw_texture_pro(wheel_txt, src_rect, dest_rect, origin, rotation, wheel_color)
+    # 당근맨은 틴팅 없이 덧대서 그리기
+    rl.draw_texture_pro(self._txt_wheel_cap, src_rect, dest_rect, origin, rotation, rl.WHITE)
+
+    if self._show_wheel_critical:
+      EXCLAMATION_POINT_SPACING = 10
+      exclamation_pos_x = pos_x - self._txt_exclamation_point.width / 2 + wheel_txt.width / 2 + EXCLAMATION_POINT_SPACING
+      exclamation_pos_y = pos_y - self._txt_exclamation_point.height / 2
+      rl.draw_texture_ex(self._txt_exclamation_point, rl.Vector2(exclamation_pos_x, exclamation_pos_y), 0.0, 1.0, rl.WHITE)
+    # 속도패널 디버깅 모드거나 레인모드일 때 차선 이미지 추가
+    elif self._debug_speed_panel or bool(ui_state.sm['controlsState'].activeLaneLine):
+      LANE_TOP_OFFSET = 3
+      lane_pos_x = pos_x - self._txt_wheel_lane.width / 2
+      lane_pos_y = pos_y - self._txt_wheel_lane.height / 2 - LANE_TOP_OFFSET
+      rl.draw_texture_ex(self._txt_wheel_lane, rl.Vector2(lane_pos_x, lane_pos_y), 0.0, 1.0, wheel_color)"""
+
+HUD_WHEEL_ICON_NEW = f"""  def _draw_steering_wheel_icon(self, wheel_txt, pos_x: int, pos_y: int) -> None:  # [{PATCH_MARKER}_V04_KOVA_WHEEL_DRAW]
+    sm = ui_state.sm
+    has_cc = ui_state.started and sm.recv_frame['carControl'] > ui_state.started_frame
+    has_cs = ui_state.started and sm.recv_frame['carState'] > ui_state.started_frame
+    steers = bool(has_cc and sm['carControl'].latActive and
+                  sm['selfdriveState'].state != log.SelfdriveState.OpenpilotState.preEnabled)
+    steers_w = self._kova_wheel_steers_filter.update(1.0 if steers else 0.0)
+    crit_w = self._kova_wheel_critical_filter.update(1.0 if self._show_wheel_critical else 0.0)
+    engaged_w = self._kova_wheel_engaged_filter.update(1.0 if ui_state.status == UIStatus.ENGAGED else 0.0)
+    angle_w = self._kova_wheel_angle_filter.update(1.0 if has_cs else 0.0)
+
+    wheel_white = rl.Color(255, 255, 255, 255)
+    wheel_green = rl.Color(0, 255, 64, 255)
+    wheel_orange = rl.Color(255, 115, 0, 255)
+    # KovaPilot priority: ENGAGED => green(steering) > orange(steerRequired) > white
+    #                     OVERRIDE/DISENGAGED => orange(steerRequired) > green(steering) > white
+    col_others = blend_colors(blend_colors(wheel_white, wheel_green, steers_w), wheel_orange, crit_w)
+    col_engaged = blend_colors(blend_colors(wheel_white, wheel_orange, crit_w), wheel_green, steers_w)
+    wheel_color = blend_colors(col_others, col_engaged, engaged_w)
+
+    active_vis = max(engaged_w, steers_w, crit_w)
+    alpha = int(255 * (0.35 + 0.65 * active_vis))
+    wheel_color = rl.Color(wheel_color.r, wheel_color.g, wheel_color.b, alpha)
+
+    kova_txt = self._txt_kova_wheel
+    rotation = -sm['carState'].steeringAngleDeg * angle_w
+    src_rect = rl.Rectangle(0, 0, kova_txt.width, kova_txt.height)
+    dest_rect = rl.Rectangle(pos_x, pos_y, kova_txt.width, kova_txt.height)
+    origin = rl.Vector2(kova_txt.width / 2, kova_txt.height / 2)
+    rl.draw_texture_pro(kova_txt, src_rect, dest_rect, origin, rotation, wheel_color)"""
+
+
 def insert_after(text: str, anchor: str, addition: str, check_str: str) -> tuple[str, str]:
     if check_str in text:
         return text, "already"
@@ -584,6 +733,13 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("controlsd:scurve_init", lambda t: insert_after(t, CONTROLSD_SCURVE_INIT_ANCHOR, CONTROLSD_SCURVE_INIT_ADD, f"[{PATCH_MARKER}_V02_SCURVE_INIT]")),
                 ("controlsd:scurve_fn", apply_scurve_fn),
                 ("controlsd:scurve_use", lambda t: replace_once(t, CONTROLSD_SCURVE_USE_OLD, CONTROLSD_SCURVE_USE_NEW, f"[{PATCH_MARKER}_V02_SCURVE_USE]")),
+            ],
+        ),
+        (
+            repo / "openpilot/selfdrive/ui/mici/onroad/hud_renderer.py",
+            [
+                ("hud:kova_wheel_init", lambda t: insert_after(t, HUD_WHEEL_INIT_ANCHOR, HUD_WHEEL_INIT_ADD, f"[{PATCH_MARKER}_V04_KOVA_WHEEL_INIT]")),
+                ("hud:kova_wheel_draw", lambda t: replace_once(t, HUD_WHEEL_ICON_OLD, HUD_WHEEL_ICON_NEW, f"[{PATCH_MARKER}_V04_KOVA_WHEEL_DRAW]")),
             ],
         ),
     ]
@@ -691,6 +847,33 @@ def revert_all(repo: Path) -> int:
                     CONTROLSD_SCURVE_USE_NEW, CONTROLSD_SCURVE_USE_OLD,
                 )[0]
             ),
+        ),
+        (
+            repo / "openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py",
+            lambda t: revert_replace(t, ARV_HIDE_DM_NEW, ARV_HIDE_DM_OLD)[0],
+        ),
+        (
+            repo / "openpilot/selfdrive/ui/mici/onroad/driver_state.py",
+            lambda t: revert_replace(
+                revert_replace(
+                    revert_replace(
+                        revert_replace(
+                            revert_replace(t, DM_ROT_NEW, DM_ROT_OLD)[0],
+                            DM_POSE_NEW, DM_POSE_OLD,
+                        )[0],
+                        DM_CONE_NEW, DM_CONE_OLD,
+                    )[0],
+                    DM_FILTERS_NEW, DM_FILTERS_OLD,
+                )[0],
+                DM_AWARENESS_NEW, DM_AWARENESS_OLD,
+            )[0],
+        ),
+        (
+            repo / "openpilot/selfdrive/ui/mici/onroad/hud_renderer.py",
+            lambda t: revert_replace(
+                t.replace("\n" + HUD_WHEEL_INIT_ADD, ""),
+                HUD_WHEEL_ICON_NEW, HUD_WHEEL_ICON_OLD,
+            )[0],
         ),
     ]
     for path, fn in reverts:
