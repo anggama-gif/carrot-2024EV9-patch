@@ -57,3 +57,12 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
   - 제목·부제 간격: `last_line_h -= 4` → `last_line_h += 6`
   - 긴 제목 한 줄 단축: `좌측/우측 차선이 안전한지 확인하세요` → `좌측/우측 차선 확인`, `핸들을 잡아주세요 :` → `핸들을 잡아주세요`
   - 단독 원복: `git -C /data/openpilot checkout -- openpilot/selfdrive/ui/mici/onroad/alert_renderer.py`
+
+## v0.4.7 (Comma Four 미니멀 완성 레이아웃 — `hud_renderer.py` · `augmented_road_view.py` · `model_renderer.py`)
+- **`hud_renderer.py`**:
+  - **초록 코바 핸들 (`wheel.png`)**: **좌측 하단**으로 이동
+  - **현재 속도(`69`)** 및 **중앙 초록 설정 속도(`80`)** 숨김
+  - **`vNAVI` 하늘색 `(90, 200, 255)` / `NAVI` 주황색 `(255, 145, 0)`** 변경 + **좌측 상단(기존 핸들 위치)**으로 이동
+- **`augmented_road_view.py`**: 우측 하단 **`DM EYES?`/`DM FACE?` 아이콘 오버레이만 숨김** (백그라운드 DM 안전 감지·경고 알림 유지)
+- **`model_renderer.py`**: 앞차 **주황 사각형 박스(`_draw_lead_indicator`)** 제거
+- *(누적 유지: `v0.4.1 ~ v0.4.6`, `v0.3.1` Tailscale VPN, `v0.2.2` 조향 패치, `v0.1.1` `패치 pull`)*

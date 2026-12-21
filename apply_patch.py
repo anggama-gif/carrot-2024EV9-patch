@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.4.6"
+PATCH_VERSION = "v0.4.7"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -741,6 +741,35 @@ ALERT_TEXT1_NEW = f"""    alert_text1 = alert.text1.lower().replace('calibrating
 ALERT_GAP_OLD = "      last_line_h -= 4"
 ALERT_GAP_NEW = f"      last_line_h += 6  # [{PATCH_MARKER}_V046_ALERT_GAP]"
 
+# ---------------------------------------------------------------------------
+# 11. EV9 v0.4.7 UI Module H: Minimalist Comma-Four Layout
+#     - hud_renderer.py: wheel bottom-left, hide current speed & set speed (80),
+#       move vNAVI (sky blue) / NAVI (orange) to top-left (old wheel spot).
+#     - augmented_road_view.py: hide DM EYES?/DM FACE? icon overlay only
+#       (background DM safety monitoring & alerts stay active).
+#     - model_renderer.py: hide orange lead vehicle outline box.
+# ---------------------------------------------------------------------------
+HUD_WHEEL_POS_OLD = "    pos_y = int(rect.y + margin_y + wheel_txt.height / 2 + self._wheel_y_filter.x)"
+HUD_WHEEL_POS_NEW = f"    pos_y = int(rect.y + rect.height - 20 - wheel_txt.height / 2)  # [{PATCH_MARKER}_V047_WHEEL_BL]"
+
+HUD_CUR_SPEED_OLD = '    draw_text_ui_style(cur_text, cur_x, cur_y, cur_font, rl.WHITE, font=self._font_display, border_width=2.0, shadow_offset=3.0, align="left_top", y_offset=0.0)'
+HUD_CUR_SPEED_NEW = f"    pass  # [{PATCH_MARKER}_V047_HIDE_CUR_SPEED] current speed hidden"
+
+HUD_SET_SPEED_OLD = '      draw_text_ui_style(set_text, set_x, set_y, set_font, set_color, font=self._font_display, border_width=1.0, shadow_offset=3.0, align="left_top", y_offset=0.0)'
+HUD_SET_SPEED_NEW = f"      pass  # [{PATCH_MARKER}_V047_HIDE_SET_SPEED] center green set speed hidden"
+
+HUD_NAVI_POS_COLOR_OLD = """      x = int(panel_x + panel_w * 0.60 - 26)
+      y = int(panel_y + panel_h * 0.82)
+      navi_color = rl.Color(199, 125, 255, 230) if navi_color_mode == 3 else rl.Color(244, 172, 54, 230)"""
+HUD_NAVI_POS_COLOR_NEW = f"""      x = int(rect.x + 18)  # [{PATCH_MARKER}_V047_NAVI_TL] top-left (old wheel spot)
+      y = int(rect.y + 18)
+      navi_color = rl.Color(90, 200, 255, 230) if navi_color_mode == 3 else rl.Color(255, 145, 0, 230)  # vNAVI sky blue / NAVI orange"""
+
+MODEL_LEAD_BOX_OLD = """    if render_lead_indicator and radar_state:
+      self._draw_lead_indicator()"""
+MODEL_LEAD_BOX_NEW = f"""    if False:  # [{PATCH_MARKER}_V047_HIDE_LEAD_BOX] lead vehicle orange box hidden
+      self._draw_lead_indicator()"""
+
 
 def insert_after(text: str, anchor: str, addition: str, check_str: str) -> tuple[str, str]:
     if check_str in text:
@@ -822,6 +851,10 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("hud:hide_gear_box", lambda t: replace_once(t, HUD_GEAR_BOX_OLD, HUD_GEAR_BOX_NEW, f"[{PATCH_MARKER}_V043_HIDE_GEAR_BOX]")),
                 ("hud:hide_mode_text", lambda t: replace_once(t, HUD_MODE_TEXT_OLD, HUD_MODE_TEXT_NEW, f"[{PATCH_MARKER}_V044_HIDE_MODE_TEXT]")),
                 ("hud:hide_decel_badge", lambda t: replace_once(t, HUD_DECEL_BADGE_OLD, HUD_DECEL_BADGE_NEW, f"[{PATCH_MARKER}_V045_HIDE_DECEL_BADGE]")),
+                ("hud:wheel_bottom_left", lambda t: replace_once(t, HUD_WHEEL_POS_OLD, HUD_WHEEL_POS_NEW, f"[{PATCH_MARKER}_V047_WHEEL_BL]")),
+                ("hud:hide_cur_speed", lambda t: replace_once(t, HUD_CUR_SPEED_OLD, HUD_CUR_SPEED_NEW, f"[{PATCH_MARKER}_V047_HIDE_CUR_SPEED]")),
+                ("hud:hide_set_speed", lambda t: replace_once(t, HUD_SET_SPEED_OLD, HUD_SET_SPEED_NEW, f"[{PATCH_MARKER}_V047_HIDE_SET_SPEED]")),
+                ("hud:navi_tl_color", lambda t: replace_once(t, HUD_NAVI_POS_COLOR_OLD, HUD_NAVI_POS_COLOR_NEW, f"[{PATCH_MARKER}_V047_NAVI_TL]")),
             ],
         ),
         (
@@ -830,6 +863,18 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("alert:line_height", lambda t: replace_once(t, ALERT_LH_OLD, ALERT_LH_NEW, f"[{PATCH_MARKER}_V046_ALERT_LH]")),
                 ("alert:shorten_text1", lambda t: replace_once(t, ALERT_TEXT1_OLD, ALERT_TEXT1_NEW, f"[{PATCH_MARKER}_V046_ALERT_SHORT]")),
                 ("alert:line_gap", lambda t: replace_once(t, ALERT_GAP_OLD, ALERT_GAP_NEW, f"[{PATCH_MARKER}_V046_ALERT_GAP]")),
+            ],
+        ),
+        (
+            repo / "openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py",
+            [
+                ("ui:hide_dm_icon", lambda t: replace_once(t, ARV_HIDE_DM_OLD, ARV_HIDE_DM_NEW, f"[{PATCH_MARKER}_V04_HIDE_DM_ICON]")),
+            ],
+        ),
+        (
+            repo / "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",
+            [
+                ("model:hide_lead_box", lambda t: replace_once(t, MODEL_LEAD_BOX_OLD, MODEL_LEAD_BOX_NEW, f"[{PATCH_MARKER}_V047_HIDE_LEAD_BOX]")),
             ],
         ),
     ]
@@ -966,18 +1011,30 @@ def revert_all(repo: Path) -> int:
                         revert_replace(
                             revert_replace(
                                 revert_replace(
-                                    t.replace("\n" + HUD_WHEEL_INIT_ADD, ""),
-                                    HUD_WHEEL_ICON_NEW, HUD_WHEEL_ICON_OLD,
+                                    revert_replace(
+                                        revert_replace(
+                                            revert_replace(
+                                                revert_replace(
+                                                    t.replace("\n" + HUD_WHEEL_INIT_ADD, ""),
+                                                    HUD_WHEEL_ICON_NEW, HUD_WHEEL_ICON_OLD,
+                                                )[0],
+                                                HUD_WHEEL_POS_NEW, HUD_WHEEL_POS_OLD,
+                                            )[0],
+                                            HUD_CUR_SPEED_NEW, HUD_CUR_SPEED_OLD,
+                                        )[0],
+                                        HUD_SET_SPEED_NEW, HUD_SET_SPEED_OLD,
+                                    )[0],
+                                    HUD_SPEED_BG_NEW, HUD_SPEED_BG_OLD,
                                 )[0],
-                                HUD_SPEED_BG_NEW, HUD_SPEED_BG_OLD,
+                                HUD_GAP_NEW, HUD_GAP_OLD,
                             )[0],
-                            HUD_GAP_NEW, HUD_GAP_OLD,
+                            HUD_GEAR_BOX_NEW, HUD_GEAR_BOX_OLD,
                         )[0],
-                        HUD_GEAR_BOX_NEW, HUD_GEAR_BOX_OLD,
+                        HUD_MODE_TEXT_NEW, HUD_MODE_TEXT_OLD,
                     )[0],
-                    HUD_MODE_TEXT_NEW, HUD_MODE_TEXT_OLD,
+                    HUD_DECEL_BADGE_NEW, HUD_DECEL_BADGE_OLD,
                 )[0],
-                HUD_DECEL_BADGE_NEW, HUD_DECEL_BADGE_OLD,
+                HUD_NAVI_POS_COLOR_NEW, HUD_NAVI_POS_COLOR_OLD,
             )[0],
         ),
         (
@@ -989,6 +1046,10 @@ def revert_all(repo: Path) -> int:
                 )[0],
                 ALERT_LH_NEW, ALERT_LH_OLD,
             )[0],
+        ),
+        (
+            repo / "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",
+            lambda t: revert_replace(t, MODEL_LEAD_BOX_NEW, MODEL_LEAD_BOX_OLD)[0],
         ),
     ]
     for path, fn in reverts:
