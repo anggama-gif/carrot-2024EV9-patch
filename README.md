@@ -42,3 +42,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 ## v0.4.3 (초록 테두리 기어 박스 제거 — `hud_renderer.py` 추가)
 - **`hud_renderer.py`**: 우측 하단 **초록 테두리 기어 박스(`P`/`D`/`R`/`N`)** 제거
   - `v0.4.2`(하단 곡선 + 차간거리 `2` 제거), `v0.4.1`(당근맨 제거 + 코바 핸들), `v0.3.1`(Tailscale VPN), `v0.2.2`(조향 패치), `v0.1.1`(`패치 pull`) 그대로 유지
+
+## v0.4.4 (`고속`/주행모드 라벨 제거 — `hud_renderer.py` 추가)
+- **`hud_renderer.py`**: 속도 위 **주행모드 라벨(`고속`·`안전`·`일반` 등)** 제거 (`vNAVI`는 그대로 유지)
+  - `v0.4.3`(초록 기어 박스), `v0.4.2`(하단 곡선 + 차간거리 `2`), `v0.4.1`(당근맨 제거 + 코바 핸들), `v0.3.1`(Tailscale VPN), `v0.2.2`(조향 패치), `v0.1.1`(`패치 pull`) 그대로 유지

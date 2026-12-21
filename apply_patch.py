@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.4.3"
+PATCH_VERSION = "v0.4.4"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -694,6 +694,20 @@ HUD_GEAR_BOX_OLD = """    # Fill (dark) + border (green)
     )"""
 HUD_GEAR_BOX_NEW = f"    pass  # [{PATCH_MARKER}_V043_HIDE_GEAR_BOX] green gear box removed"
 
+# ---------------------------------------------------------------------------
+# 8. EV9 v0.4.4 UI Module E: Remove Driving Mode Label (hud_renderer.py)
+#    Hides '고속'/'안전'/'일반' above current speed; keeps vNAVI intact.
+# ---------------------------------------------------------------------------
+HUD_MODE_TEXT_OLD = """    if mode_text:
+      mode_font = 21 if len(mode_text) > 4 else 25
+      mode_size = measure_text_cached(self._font_display, mode_text, mode_font)
+
+      mode_x = panel_x + 5
+      mode_y = int(panel_y + panel_h * 0.05 - mode_size.y * 0.5 - 15)
+
+      draw_text_ui_style(mode_text, mode_x, mode_y, mode_font, mode_color, font=self._font_display, border_width=1.0, shadow_offset=3.0, align="left_top", y_offset=0.0)"""
+HUD_MODE_TEXT_NEW = f"    pass  # [{PATCH_MARKER}_V044_HIDE_MODE_TEXT] driving mode label removed"
+
 
 def insert_after(text: str, anchor: str, addition: str, check_str: str) -> tuple[str, str]:
     if check_str in text:
@@ -773,6 +787,7 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("hud:hide_speed_bg", lambda t: replace_once(t, HUD_SPEED_BG_OLD, HUD_SPEED_BG_NEW, f"[{PATCH_MARKER}_V042_HIDE_SPEED_BG]")),
                 ("hud:hide_gap", lambda t: replace_once(t, HUD_GAP_OLD, HUD_GAP_NEW, f"[{PATCH_MARKER}_V042_HIDE_GAP]")),
                 ("hud:hide_gear_box", lambda t: replace_once(t, HUD_GEAR_BOX_OLD, HUD_GEAR_BOX_NEW, f"[{PATCH_MARKER}_V043_HIDE_GEAR_BOX]")),
+                ("hud:hide_mode_text", lambda t: replace_once(t, HUD_MODE_TEXT_OLD, HUD_MODE_TEXT_NEW, f"[{PATCH_MARKER}_V044_HIDE_MODE_TEXT]")),
             ],
         ),
     ]
@@ -907,14 +922,17 @@ def revert_all(repo: Path) -> int:
                 revert_replace(
                     revert_replace(
                         revert_replace(
-                            t.replace("\n" + HUD_WHEEL_INIT_ADD, ""),
-                            HUD_WHEEL_ICON_NEW, HUD_WHEEL_ICON_OLD,
+                            revert_replace(
+                                t.replace("\n" + HUD_WHEEL_INIT_ADD, ""),
+                                HUD_WHEEL_ICON_NEW, HUD_WHEEL_ICON_OLD,
+                            )[0],
+                            HUD_SPEED_BG_NEW, HUD_SPEED_BG_OLD,
                         )[0],
-                        HUD_SPEED_BG_NEW, HUD_SPEED_BG_OLD,
+                        HUD_GAP_NEW, HUD_GAP_OLD,
                     )[0],
-                    HUD_GAP_NEW, HUD_GAP_OLD,
+                    HUD_GEAR_BOX_NEW, HUD_GEAR_BOX_OLD,
                 )[0],
-                HUD_GEAR_BOX_NEW, HUD_GEAR_BOX_OLD,
+                HUD_MODE_TEXT_NEW, HUD_MODE_TEXT_OLD,
             )[0],
         ),
     ]
