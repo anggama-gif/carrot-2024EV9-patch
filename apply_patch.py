@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.4.1"
+PATCH_VERSION = "v0.4.2"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -665,6 +665,16 @@ HUD_WHEEL_ICON_NEW = f"""  def _draw_steering_wheel_icon(self, wheel_txt, pos_x:
     rl.draw_texture_pro(kova_txt, src_rect, dest_rect, origin, rotation, wheel_color)"""
 
 
+# ---------------------------------------------------------------------------
+# 6. EV9 v0.4.2 UI Module C: Remove Bottom Speed Curved Swoosh (hud_renderer.py)
+#    Hides images/speed_bg.png white curve & oval border while keeping numbers.
+# ---------------------------------------------------------------------------
+HUD_SPEED_BG_OLD = "    rl.draw_texture(bg, panel_x, panel_y, rl.WHITE)"
+HUD_SPEED_BG_NEW = f"    pass  # [{PATCH_MARKER}_V042_HIDE_SPEED_BG] speed_bg.png white curve removed"
+HUD_GAP_OLD = """    draw_text_ui_style(gap_text, gap_center_x, gap_center_y, gap_font, rl.WHITE, font=self._font_display, border_width=1.0, shadow_offset=3.0, align="center", y_offset=0.0)"""
+HUD_GAP_NEW = f"    pass  # [{PATCH_MARKER}_V042_HIDE_GAP] cruise gap number removed"
+
+
 def insert_after(text: str, anchor: str, addition: str, check_str: str) -> tuple[str, str]:
     if check_str in text:
         return text, "already"
@@ -740,6 +750,8 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
             [
                 ("hud:kova_wheel_init", lambda t: insert_after(t, HUD_WHEEL_INIT_ANCHOR, HUD_WHEEL_INIT_ADD, f"[{PATCH_MARKER}_V04_KOVA_WHEEL_INIT]")),
                 ("hud:kova_wheel_draw", lambda t: replace_once(t, HUD_WHEEL_ICON_OLD, HUD_WHEEL_ICON_NEW, f"[{PATCH_MARKER}_V04_KOVA_WHEEL_DRAW]")),
+                ("hud:hide_speed_bg", lambda t: replace_once(t, HUD_SPEED_BG_OLD, HUD_SPEED_BG_NEW, f"[{PATCH_MARKER}_V042_HIDE_SPEED_BG]")),
+                ("hud:hide_gap", lambda t: replace_once(t, HUD_GAP_OLD, HUD_GAP_NEW, f"[{PATCH_MARKER}_V042_HIDE_GAP]")),
             ],
         ),
     ]
@@ -871,8 +883,14 @@ def revert_all(repo: Path) -> int:
         (
             repo / "openpilot/selfdrive/ui/mici/onroad/hud_renderer.py",
             lambda t: revert_replace(
-                t.replace("\n" + HUD_WHEEL_INIT_ADD, ""),
-                HUD_WHEEL_ICON_NEW, HUD_WHEEL_ICON_OLD,
+                revert_replace(
+                    revert_replace(
+                        t.replace("\n" + HUD_WHEEL_INIT_ADD, ""),
+                        HUD_WHEEL_ICON_NEW, HUD_WHEEL_ICON_OLD,
+                    )[0],
+                    HUD_SPEED_BG_NEW, HUD_SPEED_BG_OLD,
+                )[0],
+                HUD_GAP_NEW, HUD_GAP_OLD,
             )[0],
         ),
     ]
