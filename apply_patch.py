@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.4.7"
+PATCH_VERSION = "v0.4.8"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -770,6 +770,72 @@ MODEL_LEAD_BOX_OLD = """    if render_lead_indicator and radar_state:
 MODEL_LEAD_BOX_NEW = f"""    if False:  # [{PATCH_MARKER}_V047_HIDE_LEAD_BOX] lead vehicle orange box hidden
       self._draw_lead_indicator()"""
 
+# ---------------------------------------------------------------------------
+# 12. EV9 v0.4.8 UI Module I: Soft Coral Road Edges + Dimmed Lane Alpha/Width
+#     (model_renderer.py)
+# ---------------------------------------------------------------------------
+MODEL_LL_WIDTH_OLD = """    line_width_factor = 0.12
+    self._lane_marking_codes = [-1, car_state.leftLaneLine if car_state else -1, car_state.rightLaneLine if car_state else -1, -1]
+    for i, lane_line in enumerate(self._lane_lines):
+      if i in (1, 2):
+        line_width_factor = 0.16
+      lane_line.projected_points = self._map_line_to_polygon(
+        lane_line.raw_points, line_width_factor * self._lane_line_probs[i], 0.0, max_idx
+      )
+      self._lane_marking_segments[i] = []
+      code = self._lane_marking_codes[i]
+      if code >= 0 and self._lane_line_probs[i] > 0.3:
+        dashed = code % 10 == 0
+        segments = lane_dash_segments(lane_line.raw_points, float(max_distance)) if dashed else [lane_line.raw_points]
+        for segment in segments:
+          points = self._map_line_to_polygon(segment, 0.05, 0.0, len(segment) - 1 if dashed else max_idx)
+          if points.size:
+            self._lane_marking_segments[i].append(points)
+        if i == 1 and code % 10 == 4:
+          points = self._map_line_to_polygon(lane_line.raw_points + np.array([0, -0.3, 0], dtype=np.float32), 0.05, 0.0, max_idx)
+          if points.size:
+            self._lane_marking_segments[i].append(points)
+
+    # Update road edges using raw points
+    for road_edge in self._road_edges:
+      road_edge.projected_points = self._map_line_to_polygon(road_edge.raw_points, line_width_factor, 0.0, max_idx)"""
+
+MODEL_LL_WIDTH_NEW = f"""    # [{PATCH_MARKER}_V048_LL_WIDTH] slimmer lane lines & road edges
+    self._lane_marking_codes = [-1, car_state.leftLaneLine if car_state else -1, car_state.rightLaneLine if car_state else -1, -1]
+    for i, lane_line in enumerate(self._lane_lines):
+      line_width_factor = 0.10 if i in (1, 2) else 0.08
+      lane_line.projected_points = self._map_line_to_polygon(
+        lane_line.raw_points, line_width_factor * self._lane_line_probs[i], 0.0, max_idx
+      )
+      self._lane_marking_segments[i] = []
+      code = self._lane_marking_codes[i]
+      if code >= 0 and self._lane_line_probs[i] > 0.3:
+        dashed = code % 10 == 0
+        segments = lane_dash_segments(lane_line.raw_points, float(max_distance)) if dashed else [lane_line.raw_points]
+        for segment in segments:
+          points = self._map_line_to_polygon(segment, 0.035, 0.0, len(segment) - 1 if dashed else max_idx)
+          if points.size:
+            self._lane_marking_segments[i].append(points)
+        if i == 1 and code % 10 == 4:
+          points = self._map_line_to_polygon(lane_line.raw_points + np.array([0, -0.3, 0], dtype=np.float32), 0.035, 0.0, max_idx)
+          if points.size:
+            self._lane_marking_segments[i].append(points)
+
+    # Update road edges using raw points
+    for road_edge in self._road_edges:
+      road_edge.projected_points = self._map_line_to_polygon(road_edge.raw_points, 0.09, 0.0, max_idx)"""
+
+MODEL_LL_ALPHA_OLD = "    alpha = np.clip(prob, 0.0, 0.7)"
+MODEL_LL_ALPHA_NEW = f"    alpha = np.clip(prob, 0.0, 0.45)  # [{PATCH_MARKER}_V048_LL_ALPHA] softer glare"
+
+MODEL_CAN_ALPHA_OLD = "        color = rl.Color(218, 202, 37, 220) if code >= 20 else rl.Color(255, 255, 255, 220)"
+MODEL_CAN_ALPHA_NEW = f"        color = rl.Color(218, 202, 37, 145) if code >= 20 else rl.Color(255, 255, 255, 145)  # [{PATCH_MARKER}_V048_CAN_ALPHA] softer CAN marking"
+
+MODEL_RE_CORAL_OLD = "      color = self._get_ll_color(float(1.0 - self._road_edge_stds[i]), float(self._lane_line_probs[i + 1]) < 0.25, i == 0)"
+MODEL_RE_CORAL_NEW = f"""      # [{PATCH_MARKER}_V048_ROAD_EDGE_CORAL] soft coral road edges (guardrails/walls/curbs)
+      re_alpha = float(np.clip(1.0 - self._road_edge_stds[i], 0.0, 0.50))
+      color = rl.Color(0, 0, 0, int(re_alpha * 255)) if (ui_state.status == UIStatus.DISENGAGED and not ui_state.lat_active) else rl.Color(220, 90, 90, int(re_alpha * 255))"""
+
 
 def insert_after(text: str, anchor: str, addition: str, check_str: str) -> tuple[str, str]:
     if check_str in text:
@@ -875,6 +941,10 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
             repo / "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",
             [
                 ("model:hide_lead_box", lambda t: replace_once(t, MODEL_LEAD_BOX_OLD, MODEL_LEAD_BOX_NEW, f"[{PATCH_MARKER}_V047_HIDE_LEAD_BOX]")),
+                ("model:ll_width", lambda t: replace_once(t, MODEL_LL_WIDTH_OLD, MODEL_LL_WIDTH_NEW, f"[{PATCH_MARKER}_V048_LL_WIDTH]")),
+                ("model:ll_alpha", lambda t: replace_once(t, MODEL_LL_ALPHA_OLD, MODEL_LL_ALPHA_NEW, f"[{PATCH_MARKER}_V048_LL_ALPHA]")),
+                ("model:can_alpha", lambda t: replace_once(t, MODEL_CAN_ALPHA_OLD, MODEL_CAN_ALPHA_NEW, f"[{PATCH_MARKER}_V048_CAN_ALPHA]")),
+                ("model:road_edge_coral", lambda t: replace_once(t, MODEL_RE_CORAL_OLD, MODEL_RE_CORAL_NEW, f"[{PATCH_MARKER}_V048_ROAD_EDGE_CORAL]")),
             ],
         ),
     ]
@@ -1049,7 +1119,19 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",
-            lambda t: revert_replace(t, MODEL_LEAD_BOX_NEW, MODEL_LEAD_BOX_OLD)[0],
+            lambda t: revert_replace(
+                revert_replace(
+                    revert_replace(
+                        revert_replace(
+                            revert_replace(t, MODEL_RE_CORAL_NEW, MODEL_RE_CORAL_OLD)[0],
+                            MODEL_CAN_ALPHA_NEW, MODEL_CAN_ALPHA_OLD,
+                        )[0],
+                        MODEL_LL_ALPHA_NEW, MODEL_LL_ALPHA_OLD,
+                    )[0],
+                    MODEL_LL_WIDTH_NEW, MODEL_LL_WIDTH_OLD,
+                )[0],
+                MODEL_LEAD_BOX_NEW, MODEL_LEAD_BOX_OLD,
+            )[0],
         ),
     ]
     for path, fn in reverts:

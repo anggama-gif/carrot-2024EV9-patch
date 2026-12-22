@@ -66,3 +66,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - **`augmented_road_view.py`**: 우측 하단 **`DM EYES?`/`DM FACE?` 아이콘 오버레이만 숨김** (백그라운드 DM 안전 감지·경고 알림 유지)
 - **`model_renderer.py`**: 앞차 **주황 사각형 박스(`_draw_lead_indicator`)** 제거
 - *(누적 유지: `v0.4.1 ~ v0.4.6`, `v0.3.1` Tailscale VPN, `v0.2.2` 조향 패치, `v0.1.1` `패치 pull`)*
+
+## v0.4.8 (도로 경계 코랄색 분리 + 차선 투명도·두께 완화 — `model_renderer.py`)
+- **`model_renderer.py`**:
+  - **도로 경계 (`roadEdges`, 가드레일·방음벽·연석)**: 흰색 → **차분한 코랄 `(220, 90, 90)`**, 투명도 상한 **`0.50`**, 두께 `0.16` → **`0.09`**
+  - **일반 모델 차선 (`laneLines`)**: 투명도 상한 **`0.70` → `0.45`** (야간 눈부심 완화), 두께 내측 `0.16` → **`0.10`** / 외측 `0.12(·0.16)` → **`0.08`**
+  - **차량 CAN 차선 마킹 (`left/rightLaneLine`)**: 투명도 **`220` (86%) → `145` (57%)**, 두께 `0.05` → **`0.035`**
+- *(누적 유지: `v0.4.1 ~ v0.4.7`, `v0.3.1` Tailscale VPN, `v0.2.2` 조향 패치, `v0.1.1` `패치 pull`)*
