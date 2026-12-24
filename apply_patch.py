@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.4.9.2"
+PATCH_VERSION = "v0.5"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -1318,6 +1318,40 @@ def build_ui_plan(repo: Path) -> list[tuple[Path, list]]:
     ]
 
 
+
+# ---------------------------------------------------------------------------
+# 5. EV9 v0.5 M-CAN HS Read-Only Bridge (isolated IPC -> carrot_serv.py)
+# ---------------------------------------------------------------------------
+PROC_MCAN_OLD = '  PythonProcess("carrot_navi", "openpilot.selfdrive.carrot.carrot_navi", always_run, restart_if_crash=True),'
+PROC_MCAN_NEW = (
+    '  PythonProcess("carrot_navi", "openpilot.selfdrive.carrot.carrot_navi", always_run, restart_if_crash=True),\n'
+    f'  PythonProcess("ev9_mcan_bridge", "openpilot.selfdrive.carrot.ev9_mcan_bridge", always_run, enabled=TICI, restart_if_crash=True, spawn=True),  # [{PATCH_MARKER}_V05_MCAN]'
+)
+
+CSERV_MCAN_OLD = """    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
+    turn_dist = float(getattr(CS, "vehicleNaviTurnDistance", 0.0))
+    display_type = int(getattr(CS, "vehicleNaviTurnDisplayType", 0))
+    horizon_turn = int(getattr(CS, "vehicleNaviTurnSource", 0)) == 2"""
+
+CSERV_MCAN_NEW = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
+    turn_dist = float(getattr(CS, "vehicleNaviTurnDistance", 0.0))
+    display_type = int(getattr(CS, "vehicleNaviTurnDisplayType", 0))
+    horizon_turn = int(getattr(CS, "vehicleNaviTurnSource", 0)) == 2
+    if turn_info < 0:  # [{PATCH_MARKER}_V05_MCAN_TBT]
+      try:
+        with open("/dev/shm/ev9_mcan_tbt.json", "r", encoding="utf-8") as _mf:
+          _md = json.load(_mf)
+        if (_md.get("alive") is True and _md.get("ql_verified") is True
+            and _md.get("gate_active") is True and _md.get("sync_ok") is True
+            and 0.0 <= (time.monotonic() - float(_md.get("ts_mono", -999.0))) <= 1.5
+            and int(_md.get("turn_info", -1)) > 0):
+          turn_info = int(_md["turn_info"])
+          turn_dist = float(_md.get("turn_dist_m", 0.0))
+          display_type = int(_md.get("display_type", 0))
+          horizon_turn = False
+      except Exception:
+        pass"""
+
 def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
     return [
         (
@@ -1395,6 +1429,18 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("model:road_edge_coral", lambda t: replace_once(t, MODEL_RE_CORAL_OLD, MODEL_RE_CORAL_NEW, f"[{PATCH_MARKER}_V048_ROAD_EDGE_CORAL]")),
             ],
         ),
+        (
+            repo / "openpilot/system/manager/process_config.py",
+            [
+                ("mcan:process_config", lambda t: replace_once(t, PROC_MCAN_OLD, PROC_MCAN_NEW, f"[{PATCH_MARKER}_V05_MCAN]")),
+            ],
+        ),
+        (
+            repo / "openpilot/selfdrive/carrot/carrot_serv.py",
+            [
+                ("mcan:carrot_serv_tbt", lambda t: replace_once(t, CSERV_MCAN_OLD, CSERV_MCAN_NEW, f"[{PATCH_MARKER}_V05_MCAN_TBT]")),
+            ],
+        ),
     ]
 
 
@@ -1434,6 +1480,20 @@ def apply_all(repo: Path, ui_only: bool, check_only: bool) -> int:
             print(f"  [APPLY] {'web:js/patch_pull.js':28s} -> written")
         else:
             print(f"  [CHECK] {'web:js/patch_pull.js':28s} -> ok")
+
+        if not ui_only:
+            bridge_src = Path(__file__).resolve().parent / "ev9_mcan_bridge.py"
+            if not bridge_src.is_file():
+                raise FileNotFoundError(f"bridge source missing: {bridge_src}")
+            bridge_dst = repo / "openpilot/selfdrive/carrot/ev9_mcan_bridge.py"
+            if not check_only:
+                bridge_text = bridge_src.read_text(encoding="utf-8")
+                if not bridge_dst.exists() or bridge_dst.read_text(encoding="utf-8") != bridge_text:
+                    bridge_dst.write_text(bridge_text, encoding="utf-8")
+                changed_py.append(bridge_dst)
+                print(f"  [APPLY] {'mcan:ev9_mcan_bridge.py':28s} -> written")
+            else:
+                print(f"  [CHECK] {'mcan:ev9_mcan_bridge.py':28s} -> ok")
 
         if not check_only and changed_py:
             for py_f in changed_py:
@@ -1591,6 +1651,14 @@ def revert_all(repo: Path) -> int:
                 MODEL_LEAD_BOX_NEW, MODEL_LEAD_BOX_OLD,
             )[0],
         ),
+        (
+            repo / "openpilot/system/manager/process_config.py",
+            lambda t: revert_replace(t, PROC_MCAN_NEW, PROC_MCAN_OLD)[0],
+        ),
+        (
+            repo / "openpilot/selfdrive/carrot/carrot_serv.py",
+            lambda t: revert_replace(t, CSERV_MCAN_NEW, CSERV_MCAN_OLD)[0],
+        ),
     ]
     for path, fn in reverts:
         if path.exists():
@@ -1605,6 +1673,10 @@ def revert_all(repo: Path) -> int:
     if js_path.exists():
         js_path.unlink()
         print("  [REVERT] patch_pull.js -> removed")
+    bridge_dst = repo / "openpilot/selfdrive/carrot/ev9_mcan_bridge.py"
+    if bridge_dst.exists():
+        bridge_dst.unlink()
+        print("  [REVERT] ev9_mcan_bridge.py -> removed")
     return 0
 
 
