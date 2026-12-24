@@ -27,7 +27,7 @@ import termios
 import time
 import tty
 
-BRIDGE_VERSION = "v0.5.0.2"
+BRIDGE_VERSION = "v0.5.0.3"
 ALLOWED_USB_IDS = (("ad50", "60c4"),)
 REQUIRED_FW_SUBSTR = b"carrot-b1-slcan-2"
 IPC_PATH = Path("/dev/shm/ev9_mcan_tbt.json")
@@ -92,7 +92,7 @@ def parse_q_status(line: bytes) -> dict | None:
     state = int(line[2:3].decode("ascii"))
     seq = int(line[3:7].decode("ascii"), 16)
     psr = int(line[7:15].decode("ascii"), 16)
-    diag2 = int(line[15:23].decode("ascii"), 16)
+    ir = int(line[15:23].decode("ascii"), 16)
     ecr = int(line[23:31].decode("ascii"), 16)
   except ValueError:
     return None
@@ -104,8 +104,13 @@ def parse_q_status(line: bytes) -> dict | None:
     "state": state,
     "seq": seq,
     "psr": psr,
-    "diag2": diag2,
+    "psr_err": psr & 0xE0,  # EP[5] | EW[6] | BO[7]
+    "ir": ir,
     "ecr": ecr,
+    "tec": ecr & 0xFF,
+    "rec": (ecr >> 8) & 0x7F,
+    "rp": (ecr >> 15) & 1,
+    "cel": (ecr >> 16) & 0xFF,
   }
 
 
@@ -152,6 +157,9 @@ class MCanDecoder:
   """Stateful v2.2.2 EV9 M-CAN HS frame decoder (100% pure Python, read-only)."""
 
   def __init__(self) -> None:
+    self.raw_total_frames = 0
+    self._raw_fps_frames = 0
+    self.raw_fps = 0.0
     self.total_frames = 0
     self._fps_frames = 0
     self._fps_t0 = time.monotonic()
@@ -192,6 +200,19 @@ class MCanDecoder:
     self.lane_dist_m: int | None = None
     self.lane_ts = 0.0
 
+  def note_raw_line(self, now: float | None = None) -> None:
+    if now is None:
+      now = time.monotonic()
+    self.raw_total_frames += 1
+    self._raw_fps_frames += 1
+    dt = now - self._fps_t0
+    if dt >= 1.0:
+      self.raw_fps = round(self._raw_fps_frames / dt, 1)
+      self.fps = round(self._fps_frames / dt, 1)
+      self._raw_fps_frames = 0
+      self._fps_frames = 0
+      self._fps_t0 = now
+
   def feed(self, can_id: int, data: bytes, now: float | None = None) -> None:
     if now is None:
       now = time.monotonic()
@@ -199,7 +220,9 @@ class MCanDecoder:
     self._fps_frames += 1
     dt = now - self._fps_t0
     if dt >= 1.0:
+      self.raw_fps = round(self._raw_fps_frames / dt, 1)
       self.fps = round(self._fps_frames / dt, 1)
+      self._raw_fps_frames = 0
       self._fps_frames = 0
       self._fps_t0 = now
 
@@ -295,8 +318,12 @@ class MCanDecoder:
       "eta_h": self.eta_h if (now - self.dest_ts) <= FRAME_STALE_S else 0,
       "eta_m": self.eta_m if (now - self.dest_ts) <= FRAME_STALE_S else 0,
       "lane_dist_m": self.lane_dist_m if (now - self.lane_ts) <= FRAME_STALE_S else None,
-      "fps": self.fps,
-      "total_frames": self.total_frames,
+      "raw_fps": self.raw_fps,
+      "raw_total_frames": self.raw_total_frames,
+      "std8_fps": self.fps,
+      "std8_total_frames": self.total_frames,
+      "fps": self.raw_fps if self.raw_total_frames > 0 else self.fps,
+      "total_frames": self.raw_total_frames if self.raw_total_frames > 0 else self.total_frames,
     }
 
 
@@ -382,6 +409,7 @@ class FailClosedSlcanSession:
           self.last_q = q
           return q
         if decoder is not None:
+          decoder.note_raw_line()
           parsed = parse_slcan_std_frame(line)
           if parsed is not None:
             decoder.feed(parsed[0], parsed[1])
@@ -443,6 +471,7 @@ class FailClosedSlcanSession:
             self.ql_verified = False
             raise RuntimeError(f"Hardware left Listen-Only mode: {q['raw']!r}")
         continue
+      decoder.note_raw_line()
       parsed = parse_slcan_std_frame(line)
       if parsed is not None:
         decoder.feed(parsed[0], parsed[1])
@@ -454,9 +483,15 @@ class FailClosedSlcanSession:
     if not q["is_listen_only"]:
       self.ql_verified = False
       raise RuntimeError(f"Health check failed: mode={q['raw']!r} (expected QL*)")
-    if q["ecr"] != 0:
+    if q["psr_err"] != 0:
       self.ql_verified = False
-      raise RuntimeError(f"Health check failed: CAN ECR non-zero (0x{q['ecr']:08X})")
+      raise RuntimeError(f"Health check failed: PSR bus error (PSR=0x{q['psr']:08X})")
+    if (q["ecr"] & 0xFFFF) != 0:
+      self.ql_verified = False
+      raise RuntimeError(
+        f"Health check failed: CAN error counter non-zero "
+        f"(TEC={q['tec']} REC={q['rec']} RP={q['rp']} ECR=0x{q['ecr']:08X})"
+      )
     return q
 
   def _safe_abort_close(self) -> None:
@@ -518,6 +553,10 @@ def build_ipc_payload(
     "eta_h": 0,
     "eta_m": 0,
     "lane_dist_m": None,
+    "raw_fps": 0.0,
+    "raw_total_frames": 0,
+    "std8_fps": 0.0,
+    "std8_total_frames": 0,
     "fps": 0.0,
     "total_frames": 0,
   }
@@ -533,7 +572,12 @@ def build_ipc_payload(
     "firmware": firmware,
     "q_raw": last_q["raw"] if last_q else "",
     "psr": f"0x{last_q['psr']:08X}" if last_q else "0x00000000",
-    "ecr": last_q["ecr"] if last_q else 0,
+    "ir": f"0x{last_q['ir']:08X}" if last_q else "0x00000000",
+    "ecr": f"0x{last_q['ecr']:08X}" if last_q else "0x00000000",
+    "tec": last_q["tec"] if last_q else 0,
+    "rec": last_q["rec"] if last_q else 0,
+    "rp": last_q["rp"] if last_q else 0,
+    "cel": last_q["cel"] if last_q else 0,
     "error": error,
     **snap,
   }

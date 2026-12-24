@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.5.0.2"
+PATCH_VERSION = "v0.5.0.3"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -1188,7 +1188,8 @@ CB_GRAD_NEW = f"""  # [{PATCH_MARKER}_V0492_CB_ALPHA] true translucent circle (~
   rl.draw_circle(int(center_x), int(center_y - radius * 0.12), int(radius * 0.72), _top)"""
 
 CB_Y_OLD = "    dot_height = (1 - self._confidence_filter.x) * (content_rect.height - 2 * status_dot_radius) + status_dot_radius"
-CB_Y_NEW = f"    dot_height = (1 - self._confidence_filter.x) * (content_rect.height - 2 * status_dot_radius - 36) + status_dot_radius + 18  # [{PATCH_MARKER}_V0491_CB_Y]"
+CB_Y_V0491_NEW = f"    dot_height = (1 - self._confidence_filter.x) * (content_rect.height - 2 * status_dot_radius - 36) + status_dot_radius + 18  # [{PATCH_MARKER}_V0491_CB_Y]"
+CB_Y_NEW = f"    return  # [{PATCH_MARKER}_V0503_HIDE_CB] hide moving confidence ball (traffic_light.py keeps draw_circle_gradient)"
 
 CB_X_OLD = "    draw_circle_gradient(content_rect.x + content_rect.width - status_dot_radius,"
 CB_X_NEW = f"    draw_circle_gradient(content_rect.x + content_rect.width - status_dot_radius - 18,  # [{PATCH_MARKER}_V0491_CB_X]"
@@ -1415,7 +1416,7 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
             repo / "openpilot/selfdrive/ui/mici/onroad/confidence_ball.py",
             [
                 ("cb:translucent_circle", lambda t: replace_once(t, CB_GRAD_OLD, CB_GRAD_NEW, f"[{PATCH_MARKER}_V0492_CB_ALPHA]")),
-                ("cb:margin_y_18", lambda t: replace_once(t, CB_Y_OLD, CB_Y_NEW, f"[{PATCH_MARKER}_V0491_CB_Y]")),
+                ("cb:hide_confidence_ball", lambda t: replace_once(t, CB_Y_OLD, CB_Y_NEW, f"[{PATCH_MARKER}_V0503_HIDE_CB]")),
                 ("cb:margin_x_18", lambda t: replace_once(t, CB_X_OLD, CB_X_NEW, f"[{PATCH_MARKER}_V0491_CB_X]")),
             ],
         ),
@@ -1633,7 +1634,7 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "openpilot/selfdrive/ui/mici/onroad/confidence_ball.py",
-            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(t, CB_X_NEW, CB_X_OLD)[0], CB_Y_NEW, CB_Y_OLD)[0], CB_GRAD_NEW, CB_GRAD_OLD)[0], CB_GRAD_V0491_NEW, CB_GRAD_OLD)[0],
+            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(t, CB_X_NEW, CB_X_OLD)[0], CB_Y_NEW, CB_Y_OLD)[0], CB_Y_V0491_NEW, CB_Y_OLD)[0], CB_GRAD_NEW, CB_GRAD_OLD)[0], CB_GRAD_V0491_NEW, CB_GRAD_OLD)[0],
         ),
         (
             repo / "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",

@@ -142,3 +142,9 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 ## v0.5.0.2 변경 사항 (Raw 로깅 병행용 일시정지 플래그)
 
 - **안전 일시정지·재개 (`/tmp/ev9_mcan_pause`, `ev9_mcan_bridge.py`)**: `touch /tmp/ev9_mcan_pause` 생성 시 브리지가 즉시 `C\r → Q\r (QC)`로 채널을 닫고 시리얼 포트·`flock`을 반납한 채 대기합니다(`openpilot manager` 재기동 충돌 없이 4차 Raw M-CAN 로거 단독 실행 가능). `rm -f /tmp/ev9_mcan_pause` 삭제 시 0.5초 이내 자동으로 `QL` Listen-Only 재개.
+
+## v0.5.0.3 변경 사항 (신뢰구 숨김 + 브리지 `ECR/CEL`·이중 FPS 보정)
+
+- **모델 신뢰구 숨김 (`confidence_ball.py`)**: 주행 중 상하로 움직이며 초록↔주황↔빨강으로 바뀌던 `ConfidenceBall` 렌더링을 숨겼습니다(`draw_circle_gradient` 헬퍼는 유지되어 우측 상단 신호등 `traffic_light.py`는 그대로 동작).
+- **`ECR` 헬스체크 `CEL` 분리 (`ev9_mcan_bridge.py`)**: 4차 44분 실주행 검증을 반영해 누적 로깅 카운터 `CEL(bits 23:16)`에 의한 오탐 중단을 제거하고, 실제 버스 에러(`PSR` `EW/EP/BO`, `ECR & 0xFFFF`: `TEC/REC/RP`)만 중단하도록 분리했습니다(`ir/tec/rec/rp/cel` JSON 진단 노출).
+- **이중 FPS 집계 (`ev9_mcan_bridge.py`)**: 전체 SLCAN 라인 기준 `raw_fps`(~2,500+ fps)와 11-bit 8B 표준 프레임 기준 `std8_fps`(~850 fps)를 함께 기록합니다.
