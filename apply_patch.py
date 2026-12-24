@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.4.8.2"
+PATCH_VERSION = "v0.4.9"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -819,6 +819,223 @@ ARV_FULLSCREEN_NEW = f"""    self._content_rect = rl.Rectangle(  # [{PATCH_MARKE
 ARV_FADE_FULL_OLD = "      rl.draw_texture_ex(self._fade_texture, rl.Vector2(self._content_rect.x, self._content_rect.y), 0.0, 1.0, rl.WHITE)"
 ARV_FADE_FULL_NEW = f"      rl.draw_texture_pro(self._fade_texture, rl.Rectangle(0, 0, self._fade_texture.width, self._fade_texture.height), self._content_rect, rl.Vector2(0, 0), 0.0, rl.WHITE)  # [{PATCH_MARKER}_V0481_FADE_FULL]"
 
+# ---------------------------------------------------------------------------
+# 13. EV9 v0.4.9 UI Module J: Onroad 0.6s Long-Press Clock Mode (augmented_road_view.py)
+#     - Hold onroad screen >= 0.6s (movement <= 18 px) to toggle Driving <-> Clock Mode.
+#     - Persists state in /data/ev9_clock_mode (zero C++ Params key rebuild).
+#     - Pure black OLED background + fixed-width HH:MM:SS / YYYY.MM.DD DAY clock.
+#     - Keeps top-left green steering wheel, top-right traffic light, bottom-right GPS arrow.
+#     - 10-min safe-area burn-in drift; auto-hides clock whenever an alert is active.
+# ---------------------------------------------------------------------------
+ARV_CLOCK_INIT_ANCHOR = "    self._plot_mode = 0\n    self._plot_mode_next_t = 0.0"
+ARV_CLOCK_INIT_ADD = f"""    # [{PATCH_MARKER}_V049_CLOCK_INIT] 0.6s long-press Clock Mode state
+    self._ev9_clock_file = "/data/ev9_clock_mode"
+    self._ev9_clock_mode = False
+    try:
+      with open(self._ev9_clock_file, "r", encoding="utf-8") as _f:
+        self._ev9_clock_mode = (_f.read().strip() == "1")
+    except Exception:
+      self._ev9_clock_mode = False
+    self._ev9_lp_start_t = 0.0
+    self._ev9_lp_pos = (0.0, 0.0)
+    self._ev9_lp_fired = False
+    self._ev9_lp_suppress_release = False
+    self._ev9_clock_font_time = gui_app.font(FontWeight.DISPLAY)
+    self._ev9_clock_font_date = gui_app.font(FontWeight.MEDIUM)
+    self._ev9_clock_offset = (0, 0)
+    self._ev9_clock_next_move = 0.0
+    self._ev9_clock_digit_cell = 0.0"""
+
+ARV_CLOCK_MOUSE_OLD = """  def _handle_mouse_release(self, mouse_pos: MousePos):
+    # Don't trigger click callback if bookmark was triggered
+    if self._bookmark_icon.interacting():
+      return"""
+
+ARV_CLOCK_MOUSE_NEW = f"""  def _ev9_toggle_clock_mode(self) -> None:  # [{PATCH_MARKER}_V049_CLOCK_MOUSE]
+    self._ev9_clock_mode = not self._ev9_clock_mode
+    self._ev9_clock_offset = (0, 0)
+    self._ev9_clock_next_move = time.monotonic() + 600.0
+    try:
+      with open(self._ev9_clock_file, "w", encoding="utf-8") as _f:
+        _f.write("1" if self._ev9_clock_mode else "0")
+    except Exception:
+      pass
+
+  def _ev9_draw_clock(self, rect: rl.Rectangle) -> None:
+    import random as _rand
+    now_m = time.monotonic()
+    lt = time.localtime()
+    _wdays = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+    time_str = f"{{lt.tm_hour:02d}}:{{lt.tm_min:02d}}:{{lt.tm_sec:02d}}"
+    date_str = f"{{lt.tm_year:04d}}.{{lt.tm_mon:02d}}.{{lt.tm_mday:02d}} {{_wdays[lt.tm_wday]}}"
+    t_size = 76.0
+    d_size = 32.0
+    if self._ev9_clock_digit_cell <= 0.0:
+      self._ev9_clock_digit_cell = max(
+        rl.measure_text_ex(self._ev9_clock_font_time, _d, t_size, 0).x for _d in "0123456789"
+      )
+    cell = self._ev9_clock_digit_cell
+    colon_w = rl.measure_text_ex(self._ev9_clock_font_time, ":", t_size, 0).x
+    time_w = cell * 6.0 + colon_w * 2.0
+    date_sz = rl.measure_text_ex(self._ev9_clock_font_date, date_str, d_size, 0)
+    block_w = max(time_w, date_sz.x)
+    block_h = t_size + 4.0 + d_size
+    if self._ev9_clock_next_move == 0.0:
+      self._ev9_clock_offset = (0, 0)
+      self._ev9_clock_next_move = now_m + 600.0
+    elif now_m >= self._ev9_clock_next_move:
+      safe_w = max(0.0, rect.width - 164.0 - block_w)
+      safe_h = max(0.0, rect.height - 40.0 - block_h)
+      max_dx = int(min(24.0, safe_w * 0.5))
+      max_dy = int(min(20.0, safe_h * 0.5))
+      self._ev9_clock_offset = (
+        _rand.randint(-max_dx, max_dx) if max_dx > 0 else 0,
+        _rand.randint(-max_dy, max_dy) if max_dy > 0 else 0,
+      )
+      self._ev9_clock_next_move = now_m + 600.0
+    cx = rect.x + rect.width * 0.5 + self._ev9_clock_offset[0]
+    cy = rect.y + rect.height * 0.5 + self._ev9_clock_offset[1]
+    top_y = cy - block_h * 0.5
+    cur_x = cx - time_w * 0.5
+    t_col = rl.Color(220, 220, 220, 255)
+    for _ch in time_str:
+      if _ch in "0123456789":
+        _cw = rl.measure_text_ex(self._ev9_clock_font_time, _ch, t_size, 0).x
+        rl.draw_text_ex(self._ev9_clock_font_time, _ch, rl.Vector2(cur_x + (cell - _cw) * 0.5, top_y), t_size, 0, t_col)
+        cur_x += cell
+      else:
+        rl.draw_text_ex(self._ev9_clock_font_time, _ch, rl.Vector2(cur_x, top_y), t_size, 0, t_col)
+        cur_x += colon_w
+    d_col = rl.Color(150, 150, 150, 255)
+    rl.draw_text_ex(
+      self._ev9_clock_font_date,
+      date_str,
+      rl.Vector2(cx - date_sz.x * 0.5, top_y + t_size + 4.0),
+      d_size,
+      0,
+      d_col,
+    )
+
+  def _handle_mouse_event(self, mouse_event: MouseEvent):
+    if ui_state.started:
+      if mouse_event.left_pressed:
+        if (self.rect.x <= mouse_event.pos.x <= self.rect.x + self.rect.width and
+            self.rect.y <= mouse_event.pos.y <= self.rect.y + self.rect.height):
+          self._ev9_lp_start_t = time.monotonic()
+          self._ev9_lp_pos = (mouse_event.pos.x, mouse_event.pos.y)
+          self._ev9_lp_fired = False
+      elif mouse_event.left_down and self._ev9_lp_start_t > 0.0 and not self._ev9_lp_fired:
+        if (abs(mouse_event.pos.x - self._ev9_lp_pos[0]) > 18.0 or
+            abs(mouse_event.pos.y - self._ev9_lp_pos[1]) > 18.0):
+          self._ev9_lp_start_t = 0.0
+        elif time.monotonic() - self._ev9_lp_start_t >= 0.6:
+          self._ev9_toggle_clock_mode()
+          self._ev9_lp_fired = True
+          self._ev9_lp_suppress_release = True
+      elif mouse_event.left_released:
+        self._ev9_lp_start_t = 0.0
+    else:
+      self._ev9_lp_start_t = 0.0
+    super()._handle_mouse_event(mouse_event)
+
+  def _handle_mouse_release(self, mouse_pos: MousePos):
+    if self._ev9_lp_suppress_release:
+      self._ev9_lp_suppress_release = False
+      return
+    # Don't trigger click callback if bookmark was triggered
+    if self._bookmark_icon.interacting():
+      return"""
+
+ARV_CLOCK_RENDER_OLD = f"""    road_view_mode = self._road_view_mode()
+    _t = time.monotonic()
+    if self._suppress_camera_for_cluster or road_view_mode in (2, 3):
+      rl.draw_rectangle_rec(self._content_rect, rl.BLACK)
+    else:
+      # Render the base camera view
+      super()._render(self._content_rect)
+    cam_ms = (time.monotonic() - _t) * 1000.0
+
+    self._overlay_state.update(ui_state, self.client, self.stream_type, (self._suppress_camera_for_cluster, road_view_mode))
+
+    if not self._suppress_camera_for_cluster and road_view_mode in (0, 2):
+      # Draw all UI overlays
+      _t = time.monotonic()
+      timing.call('model', self._model_renderer.render, self._content_rect)
+      model_ms = (time.monotonic() - _t) * 1000.0
+
+    if not self._suppress_camera_for_cluster:
+      # Fade out bottom of overlays for looks
+      _t = time.monotonic()
+      rl.draw_texture_pro(self._fade_texture, rl.Rectangle(0, 0, self._fade_texture.width, self._fade_texture.height), self._content_rect, rl.Vector2(0, 0), 0.0, rl.WHITE)  # [{PATCH_MARKER}_V0481_FADE_FULL]
+      extras_ms += (time.monotonic() - _t) * 1000.0
+
+    _t = time.monotonic()
+    alert_to_render, not_animating_out = self._alert_renderer.will_render()
+    alert_ms += (time.monotonic() - _t) * 1000.0
+
+    self._hud_renderer.set_can_draw_top_icons(alert_to_render is None)
+    self._hud_renderer.set_wheel_critical_icon(alert_to_render is not None and not not_animating_out and
+                                               alert_to_render.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired)
+    # TODO: have alert renderer draw offroad mici label below
+    _t = time.monotonic()
+    self._hud_renderer.render(self._content_rect)
+    self._vision_renderer.render(self._content_rect)
+    hud_ms = (time.monotonic() - _t) * 1000.0"""
+
+ARV_CLOCK_RENDER_NEW = f"""    if ui_state.started and self._ev9_lp_start_t > 0.0 and not self._ev9_lp_fired:  # [{PATCH_MARKER}_V049_CLOCK_RENDER]
+      if rl.is_mouse_button_down(rl.MouseButton.MOUSE_BUTTON_LEFT):
+        if time.monotonic() - self._ev9_lp_start_t >= 0.6:
+          self._ev9_toggle_clock_mode()
+          self._ev9_lp_fired = True
+          self._ev9_lp_suppress_release = True
+      else:
+        self._ev9_lp_start_t = 0.0
+
+    _ev9_clock_active = bool(ui_state.started and self._ev9_clock_mode)
+    road_view_mode = self._road_view_mode()
+    _t = time.monotonic()
+    if _ev9_clock_active or self._suppress_camera_for_cluster or road_view_mode in (2, 3):
+      rl.draw_rectangle_rec(self._content_rect, rl.BLACK)
+    else:
+      # Render the base camera view
+      super()._render(self._content_rect)
+    cam_ms = (time.monotonic() - _t) * 1000.0
+
+    self._overlay_state.update(ui_state, self.client, self.stream_type, (self._suppress_camera_for_cluster, road_view_mode))
+
+    if not _ev9_clock_active and not self._suppress_camera_for_cluster and road_view_mode in (0, 2):
+      # Draw all UI overlays
+      _t = time.monotonic()
+      timing.call('model', self._model_renderer.render, self._content_rect)
+      model_ms = (time.monotonic() - _t) * 1000.0
+
+    if not _ev9_clock_active and not self._suppress_camera_for_cluster:
+      # Fade out bottom of overlays for looks
+      _t = time.monotonic()
+      rl.draw_texture_pro(self._fade_texture, rl.Rectangle(0, 0, self._fade_texture.width, self._fade_texture.height), self._content_rect, rl.Vector2(0, 0), 0.0, rl.WHITE)  # [{PATCH_MARKER}_V0481_FADE_FULL]
+      extras_ms += (time.monotonic() - _t) * 1000.0
+
+    _t = time.monotonic()
+    alert_to_render, not_animating_out = self._alert_renderer.will_render()
+    alert_ms += (time.monotonic() - _t) * 1000.0
+
+    self._hud_renderer.set_can_draw_top_icons(alert_to_render is None)
+    self._hud_renderer.set_wheel_critical_icon(alert_to_render is not None and not not_animating_out and
+                                               alert_to_render.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired)
+    # TODO: have alert renderer draw offroad mici label below
+    _t = time.monotonic()
+    self._hud_renderer.render(self._content_rect)
+    if _ev9_clock_active:
+      if alert_to_render is None:
+        self._ev9_draw_clock(self._content_rect)
+    else:
+      self._vision_renderer.render(self._content_rect)
+    hud_ms = (time.monotonic() - _t) * 1000.0"""
+
+ARV_CLOCK_OBD_OLD = "    self._hud_renderer.draw_obd_tires_side(self.rect)  # side column, under the traffic light / confidence ball"
+ARV_CLOCK_OBD_NEW = f"""    if not _ev9_clock_active:  # [{PATCH_MARKER}_V049_CLOCK_HIDE_OBD]
+      self._hud_renderer.draw_obd_tires_side(self.rect)  # side column, under the traffic light / confidence ball"""
+
 MODEL_LEAD_BOX_OLD = """    if render_lead_indicator and radar_state:
       self._draw_lead_indicator()"""
 MODEL_LEAD_BOX_NEW = f"""    if False:  # [{PATCH_MARKER}_V047_HIDE_LEAD_BOX] lead vehicle orange box hidden
@@ -990,6 +1207,10 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("ui:fullscreen_road", lambda t: replace_once(t, ARV_FULLSCREEN_OLD, ARV_FULLSCREEN_NEW, f"[{PATCH_MARKER}_V0481_FULLSCREEN]")),
                 ("ui:fade_full_width", lambda t: replace_once(t, ARV_FADE_FULL_OLD, ARV_FADE_FULL_NEW, f"[{PATCH_MARKER}_V0481_FADE_FULL]")),
                 ("ui:hide_dm_icon", lambda t: replace_once(t, ARV_HIDE_DM_OLD, ARV_HIDE_DM_NEW, f"[{PATCH_MARKER}_V04_HIDE_DM_ICON]")),
+                ("ui:clock_init", lambda t: insert_after(t, ARV_CLOCK_INIT_ANCHOR, ARV_CLOCK_INIT_ADD, f"[{PATCH_MARKER}_V049_CLOCK_INIT]")),
+                ("ui:clock_mouse", lambda t: replace_once(t, ARV_CLOCK_MOUSE_OLD, ARV_CLOCK_MOUSE_NEW, f"[{PATCH_MARKER}_V049_CLOCK_MOUSE]")),
+                ("ui:clock_render", lambda t: replace_once(t, ARV_CLOCK_RENDER_OLD, ARV_CLOCK_RENDER_NEW, f"[{PATCH_MARKER}_V049_CLOCK_RENDER]")),
+                ("ui:clock_hide_obd", lambda t: replace_once(t, ARV_CLOCK_OBD_OLD, ARV_CLOCK_OBD_NEW, f"[{PATCH_MARKER}_V049_CLOCK_HIDE_OBD]")),
             ],
         ),
         (
@@ -1110,13 +1331,19 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py",
-            lambda t: revert_replace(
-                revert_replace(
-                    revert_replace(t, ARV_HIDE_DM_NEW, ARV_HIDE_DM_OLD)[0],
-                    ARV_FADE_FULL_NEW, ARV_FADE_FULL_OLD,
-                )[0],
-                ARV_FULLSCREEN_NEW, ARV_FULLSCREEN_OLD,
-            )[0],
+            lambda t: (
+                lambda s: [
+                    s := revert_replace(s, new_s, old_s)[0]
+                    for new_s, old_s in (
+                        (ARV_CLOCK_OBD_NEW, ARV_CLOCK_OBD_OLD),
+                        (ARV_CLOCK_RENDER_NEW, ARV_CLOCK_RENDER_OLD),
+                        (ARV_CLOCK_MOUSE_NEW, ARV_CLOCK_MOUSE_OLD),
+                        (ARV_HIDE_DM_NEW, ARV_HIDE_DM_OLD),
+                        (ARV_FADE_FULL_NEW, ARV_FADE_FULL_OLD),
+                        (ARV_FULLSCREEN_NEW, ARV_FULLSCREEN_OLD),
+                    )
+                ][-1]
+            )(t.replace("\n" + ARV_CLOCK_INIT_ADD, "")),
         ),
         (
             repo / "openpilot/selfdrive/ui/mici/onroad/driver_state.py",
