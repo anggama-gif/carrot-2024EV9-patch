@@ -35,21 +35,36 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
   - `v0.1.1`(`패치 pull`), `v0.2.2`(조향 패치), `v0.3.1`(Tailscale VPN) 그대로 유지
   - 단독 원복: `git -C /data/openpilot checkout -- openpilot/selfdrive/ui/mici/onroad/hud_renderer.py`
 
+
+![v0.4.1 시안](preview_v041.png)
+
 ## v0.4.2 (하단 흰색 곡선 배경 제거 — `hud_renderer.py` 추가)
 - **`hud_renderer.py`**: 하단 속도 패널의 흰색 곡선 배경 이미지(`images/speed_bg.png`) + **차간거리 숫자(`2`)** 제거 (속도 숫자는 그대로 유지)
   - `v0.4.1`(당근맨 제거 + 코바 핸들), `v0.3.1`(Tailscale VPN), `v0.2.2`(조향 패치), `v0.1.1`(`패치 pull`) 그대로 유지
+
+
+![v0.4.2 시안](preview_v042.png)
 
 ## v0.4.3 (초록 테두리 기어 박스 제거 — `hud_renderer.py` 추가)
 - **`hud_renderer.py`**: 우측 하단 **초록 테두리 기어 박스(`P`/`D`/`R`/`N`)** 제거
   - `v0.4.2`(하단 곡선 + 차간거리 `2` 제거), `v0.4.1`(당근맨 제거 + 코바 핸들), `v0.3.1`(Tailscale VPN), `v0.2.2`(조향 패치), `v0.1.1`(`패치 pull`) 그대로 유지
 
+
+![v0.4.3 시안](preview_v043.png)
+
 ## v0.4.4 (`고속`/주행모드 라벨 제거 — `hud_renderer.py` 추가)
 - **`hud_renderer.py`**: 속도 위 **주행모드 라벨(`고속`·`안전`·`일반` 등)** 제거 (`vNAVI`는 그대로 유지)
   - `v0.4.3`(초록 기어 박스), `v0.4.2`(하단 곡선 + 차간거리 `2`), `v0.4.1`(당근맨 제거 + 코바 핸들), `v0.3.1`(Tailscale VPN), `v0.2.2`(조향 패치), `v0.1.1`(`패치 pull`) 그대로 유지
 
+
+![v0.4.4 시안](preview_v044.png)
+
 ## v0.4.5 (`eco`/`bump` 감속 배지 제거 — `hud_renderer.py` 추가)
 - **`hud_renderer.py`**: 경로 우측의 **`eco`·`bump`·`vturn` 감속/오버라이드 배지** 제거 (`vNAVI`는 그대로 유지)
   - `v0.4.4`(`고속` 라벨), `v0.4.3`(초록 기어 박스), `v0.4.2`(하단 곡선 + 차간거리 `2`), `v0.4.1`(당근맨 제거 + 코바 핸들), `v0.3.1`(Tailscale VPN), `v0.2.2`(조향 패치), `v0.1.1`(`패치 pull`) 그대로 유지
+
+
+![v0.4.5 시안](preview_v045.png)
 
 ## v0.4.6 (알림 2줄 겹침 수정 + 긴 제목 한 줄 단축 — `alert_renderer.py` 단독)
 - **`alert_renderer.py`**:
@@ -57,6 +72,9 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
   - 제목·부제 간격: `last_line_h -= 4` → `last_line_h += 6`
   - 긴 제목 한 줄 단축: `좌측/우측 차선이 안전한지 확인하세요` → `좌측/우측 차선 확인`, `핸들을 잡아주세요 :` → `핸들을 잡아주세요`
   - 단독 원복: `git -C /data/openpilot checkout -- openpilot/selfdrive/ui/mici/onroad/alert_renderer.py`
+
+
+![v0.4.6 시안](preview_v046.png)
 
 ## v0.4.7 (Comma Four 미니멀 완성 레이아웃 — `hud_renderer.py` · `augmented_road_view.py` · `model_renderer.py`)
 - **`hud_renderer.py`**:
@@ -67,29 +85,36 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - **`model_renderer.py`**: 앞차 **주황 사각형 박스(`_draw_lead_indicator`)** 제거
 - *(누적 유지: `v0.4.1 ~ v0.4.6`, `v0.3.1` Tailscale VPN, `v0.2.2` 조향 패치, `v0.1.1` `패치 pull`)*
 
-## v0.4.9 (도로 경계 코랄색 분리 + 차선 투명도·두께 완화 — `model_renderer.py`)
+
+![v0.4.7 시안](preview_v047.png)
+
+## v0.4.8 (도로 경계 코랄색 분리 + 차선 투명도·두께 완화 — `model_renderer.py`)
 - **`model_renderer.py`**:
   - **도로 경계 (`roadEdges`, 가드레일·방음벽·연석)**: 흰색 → **차분한 코랄 `(220, 90, 90)`**, 투명도 상한 **`0.50`**, 두께 `0.16` → **`0.09`**
   - **일반 모델 차선 (`laneLines`)**: 투명도 상한 **`0.70` → `0.45`** (야간 눈부심 완화), 두께 내측 `0.16` → **`0.10`** / 외측 `0.12(·0.16)` → **`0.08`**
   - **차량 CAN 차선 마킹 (`left/rightLaneLine`)**: 투명도 **`220` (86%) → `145` (57%)**, 두께 `0.05` → **`0.035`**
 - *(누적 유지: `v0.4.1 ~ v0.4.7`, `v0.3.1` Tailscale VPN, `v0.2.2` 조향 패치, `v0.1.1` `패치 pull`)*
 
+
+![v0.4.8 시안](preview_v048.png)
+
 ### v0.4.8.1 변경 사항
 - **풀스크린 도로 영상 (`augmented_road_view.py`):** 우측 `60 px` 검은 띠를 제거해 OLED 전체 폭(`536×240`)으로 도로 영상 및 하단 페이드를 확장했습니다.
 - **초록 핸들 좌상단 복귀 (`hud_renderer.py`):** 코바 스타일 초록 핸들을 기존 좌상단(`margin_x=18, margin_y=18`)으로 되돌려 좌하단 도로 시야를 비웠습니다.
 - **`vNAVI` / `NAVI` 우측 하단 정렬 (`hud_renderer.py`):** DM 숨김 자리(우측 하단)에 배치하고 상단 신호등/신뢰구 중심선(`rect.width - 24`)에 X축 중앙 정렬(`font 16`, 외곽선/그림자 강화)했습니다.
 
+
+![v0.4.8.1 시안](preview_v0481.png)
+
 ### v0.4.8.2 변경 사항
 - **내비게이션 솔리드 화살표 아이콘 (`hud_renderer.py`)**: 우측 하단 `vNAVI` / `NAVI` 텍스트를 `38×38 px` 솔리드 GPS 화살표 아이콘(어두운 그림자·외곽선 포함)으로 교체해 주간 도로 영상 위 시인성을 높이고, 상단 신호등(`rect.width - 24`)과 가로 중앙 정렬을 유지했습니다. (`vNAVI` 활성 시 하늘색, 순정 `NAVI` 활성 시 주황색, 비활성 시 숨김)
+
+
+![v0.4.8.2 일반 주행 화면 시안](preview_driving_v049.png)
 
 ### v0.4.9 변경 사항
 - **온로드 0.6초 롱프레스 시계 모드 (`augmented_road_view.py`)**: 주행 화면을 `0.6초` 이상 길게 누르면 **일반 주행 모드 ↔ 시계 모드**가 즉시 전환됩니다(짧은 탭 홈 이동 및 좌우 스와이프와 간섭 없음).
 - **OLED 번인 방지 및 상태 유지**: 순수 검정(`#000000`) 배경 위에 고정폭 디지털 시계(`HH:MM:SS` + `YYYY.MM.DD DAY`)를 표시하고 10분마다 중앙 안전 영역 안에서 위치를 미세 이동합니다. 마지막 모드는 `/data/ev9_clock_mode`에 저장되어 재부팅 후에도 유지됩니다.
 - **핵심 아이콘 유지 & 경고 우선**: 시계 모드에서도 좌상단 초록 핸들·우상단 신호등/신뢰구·우하단 내비 화살표 아이콘을 유지하며, 주행 경고(Alert) 발생 시 시계를 자동 숨김 처리해 경고를 최우선으로 표시합니다.
 
-#### 화면 시안 (`536×240` Comma 4 OLED)
-**일반 주행 모드**
-![일반 주행 모드 시안](preview_driving_v049.png)
-
-**시계 모드 (0.6초 롱프레스 전환)**
-![시계 모드 시안](preview_clock_v049.png)
+![v0.4.9 시계 모드 시안](preview_clock_v049.png)
