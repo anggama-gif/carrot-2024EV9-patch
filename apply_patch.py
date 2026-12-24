@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.4.9.1"
+PATCH_VERSION = "v0.4.9.2"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -1176,10 +1176,16 @@ CB_GRAD_OLD = """  # Draw a square with the gradient
   rl.draw_ring(rl.Vector2(int(center_x), int(center_y)), radius, outer_radius,
                0.0, 360.0,
                20, rl.BLACK)"""
-CB_GRAD_NEW = f"""  # [{PATCH_MARKER}_V0491_CB_ALPHA] true translucent circle gradient (~68% alpha, no black masking ring)
+CB_GRAD_V0491_NEW = f"""  # [{PATCH_MARKER}_V0491_CB_ALPHA] true translucent circle gradient (~68% alpha, no black masking ring)
   _top = rl.Color(top.r, top.g, top.b, int(top.a * 0.68))
   _bot = rl.Color(bottom.r, bottom.g, bottom.b, int(bottom.a * 0.68))
   rl.draw_circle_gradient(int(center_x), int(center_y), float(radius), _top, _bot)"""
+
+CB_GRAD_NEW = f"""  # [{PATCH_MARKER}_V0492_CB_ALPHA] true translucent circle (~68% alpha, verified rl.draw_circle, no black ring)
+  _bot = rl.Color(bottom.r, bottom.g, bottom.b, int(bottom.a * 0.68))
+  _top = rl.Color(top.r, top.g, top.b, int(top.a * 0.35))
+  rl.draw_circle(int(center_x), int(center_y), int(radius), _bot)
+  rl.draw_circle(int(center_x), int(center_y - radius * 0.12), int(radius * 0.72), _top)"""
 
 CB_Y_OLD = "    dot_height = (1 - self._confidence_filter.x) * (content_rect.height - 2 * status_dot_radius) + status_dot_radius"
 CB_Y_NEW = f"    dot_height = (1 - self._confidence_filter.x) * (content_rect.height - 2 * status_dot_radius - 36) + status_dot_radius + 18  # [{PATCH_MARKER}_V0491_CB_Y]"
@@ -1374,7 +1380,7 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
         (
             repo / "openpilot/selfdrive/ui/mici/onroad/confidence_ball.py",
             [
-                ("cb:translucent_circle", lambda t: replace_once(t, CB_GRAD_OLD, CB_GRAD_NEW, f"[{PATCH_MARKER}_V0491_CB_ALPHA]")),
+                ("cb:translucent_circle", lambda t: replace_once(t, CB_GRAD_OLD, CB_GRAD_NEW, f"[{PATCH_MARKER}_V0492_CB_ALPHA]")),
                 ("cb:margin_y_18", lambda t: replace_once(t, CB_Y_OLD, CB_Y_NEW, f"[{PATCH_MARKER}_V0491_CB_Y]")),
                 ("cb:margin_x_18", lambda t: replace_once(t, CB_X_OLD, CB_X_NEW, f"[{PATCH_MARKER}_V0491_CB_X]")),
             ],
@@ -1567,7 +1573,7 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "openpilot/selfdrive/ui/mici/onroad/confidence_ball.py",
-            lambda t: revert_replace(revert_replace(revert_replace(t, CB_X_NEW, CB_X_OLD)[0], CB_Y_NEW, CB_Y_OLD)[0], CB_GRAD_NEW, CB_GRAD_OLD)[0],
+            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(t, CB_X_NEW, CB_X_OLD)[0], CB_Y_NEW, CB_Y_OLD)[0], CB_GRAD_NEW, CB_GRAD_OLD)[0], CB_GRAD_V0491_NEW, CB_GRAD_OLD)[0],
         ),
         (
             repo / "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",

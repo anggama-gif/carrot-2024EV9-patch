@@ -122,3 +122,6 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 ### v0.4.9.1 변경 사항
 - **우측 상단 신호등/신뢰구 & 우측 하단 내비 아이콘 `18 px` 여백 대칭 (`traffic_light.py` · `confidence_ball.py` · `hud_renderer.py`)**: 화면 모서리에 딱 붙어 있던 우상단 신호등/신뢰구에 좌상단 핸들(`margin 18 px`)과 동일한 상단·우측 `18 px` 여백을 적용하고, 우하단 내비 화살표도 같은 X축 중심(`rect.width - 42`) 및 하단 `18 px` 여백(`rect.height - 42`)으로 대칭 정렬했습니다.
 - **신호등·신뢰구·내비 화살표 반투명 적용 (`confidence_ball.py` · `hud_renderer.py`)**: 신호등/신뢰구의 검은 사각 마스킹 링을 제거하고 순정 `rl.draw_circle_gradient` 기반 **약 68% 반투명**으로 전환했으며, 우하단 내비 화살표도 **약 67% 반투명**(`alpha 170`, 외곽 그림자 완화)으로 통일해 도로 영상과 자연스럽게 어우러지게 개선했습니다.
+
+### v0.4.9.2 변경 사항
+- **신호등/신뢰구 크래시 핫픽스 (`confidence_ball.py`)**: `v0.4.9.1`에서 사용한 `rl.draw_circle_gradient` 대신 `carrot-wip`에서 검증된 `rl.draw_circle` 2중 레이어 반투명 원(약 68% 투명도, 검은 마스킹 링 제거)으로 교체해 온로드 진입 시 UI 재시작 루프를 해결했습니다.
