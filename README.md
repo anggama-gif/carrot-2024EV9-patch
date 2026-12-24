@@ -148,3 +148,11 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - **모델 신뢰구 숨김 (`confidence_ball.py`)**: 주행 중 상하로 움직이며 초록↔주황↔빨강으로 바뀌던 `ConfidenceBall` 렌더링을 숨겼습니다(`draw_circle_gradient` 헬퍼는 유지되어 우측 상단 신호등 `traffic_light.py`는 그대로 동작).
 - **`ECR` 헬스체크 `CEL` 분리 (`ev9_mcan_bridge.py`)**: 4차 44분 실주행 검증을 반영해 누적 로깅 카운터 `CEL(bits 23:16)`에 의한 오탐 중단을 제거하고, 실제 버스 에러(`PSR` `EW/EP/BO`, `ECR & 0xFFFF`: `TEC/REC/RP`)만 중단하도록 분리했습니다(`ir/tec/rec/rp/cel` JSON 진단 노출).
 - **이중 FPS 집계 (`ev9_mcan_bridge.py`)**: 전체 SLCAN 라인 기준 `raw_fps`(~2,500+ fps)와 11-bit 8B 표준 프레임 기준 `std8_fps`(~850 fps)를 함께 기록합니다.
+
+## v0.5.0.4 변경 사항 (v2.4 기준 영구 일시정지 + 재탐색 복구 과도기 방어)
+
+- **영구 일시정지 경로 지원 (`ev9_mcan_bridge.py`)**: 재부팅 시 소멸하는 `/tmp/ev9_mcan_pause` 외에 영구 경로 `/data/ev9_mcan_pause`를 OR 조건으로 함께 감시합니다(둘 중 하나라도 존재하면 `paused: true`, `alive: false`, `error: "paused"` 유지).
+- **재탐색 복구 과도기(`+129.6~207.3 ms`) 고스트 방어 가드 강화 (`ev9_mcan_bridge.py`)**:
+  - `0x4CC=0x02`(0m 재탐색) 또는 비활성 아이콘·`b[1..2] != 0000` 수신 즉시 기존 `0x63E` 캐시 무효화.
+  - `0x642` `ON→OFF` 시 구 `0x4CC`/`0x63E` 즉시 삭제, `OFF→ON` 시 `gate_on_ts`를 기록해 **새 `0x63E`가 `gate_on_ts` 이후 도착해 `sync_ok`를 통과하기 전까지 출력 보류**.
+- **오프라인 리플레이 검증 스크립트 (`replay_run4_v0504.py`)**: 4차 44분 실주행 Raw 로그(`mcan_run4_20261224_172623.log`)로 재탐색 3건·`0x42` 우분기·`0x47` 방면 진행·콜드부팅 및 `0x72→0x03→0x08` 종료 4개 구간을 자동 검증합니다.

@@ -27,11 +27,22 @@ import termios
 import time
 import tty
 
-BRIDGE_VERSION = "v0.5.0.3"
+BRIDGE_VERSION = "v0.5.0.4"
 ALLOWED_USB_IDS = (("ad50", "60c4"),)
 REQUIRED_FW_SUBSTR = b"carrot-b1-slcan-2"
 IPC_PATH = Path("/dev/shm/ev9_mcan_tbt.json")
-PAUSE_FILE = Path("/tmp/ev9_mcan_pause")
+PAUSE_FILES = (Path("/data/ev9_mcan_pause"), Path("/tmp/ev9_mcan_pause"))
+
+
+def active_pause_file() -> Path | None:
+  for p in PAUSE_FILES:
+    if p.exists():
+      return p
+  return None
+
+
+def is_paused() -> bool:
+  return active_pause_file() is not None
 PUBLISH_INTERVAL_S = 0.2
 HEALTH_CHECK_INTERVAL_S = 5.0
 FRAME_STALE_S = 1.0
@@ -168,9 +179,11 @@ class MCanDecoder:
     # 0x642 dual gate
     self.gate_active = False
     self.gate_ts = 0.0
+    self.gate_on_ts = 0.0
 
     # 0x4CC TBT_CORE
     self.icon = 0
+    self.b12_valid = False
     self.azimuth_raw = 0
     self.azimuth_deg = 0.0
     self.tbt_4cc_scale = 15
@@ -230,11 +243,24 @@ class MCanDecoder:
       return
 
     if can_id == 0x642:
-      # v2.2.2 Dual Active Gate: Byte 0..1 == 0x0000 AND Byte 2..5 == 0xFFFFFFFF
-      self.gate_active = (data[0:2] == b"\x00\x00" and data[2:6] == b"\xff\xff\xff\xff")
+      # v2.4 Dual Active Gate: Byte 0..1 == 0x0000 AND Byte 2..5 == 0xFFFFFFFF
+      new_gate = (data[0:2] == b"\x00\x00" and data[2:6] == b"\xff\xff\xff\xff")
+      if new_gate and not self.gate_active:
+        # OFF -> ON rising edge: require fresh post-gate 0x63E (+129.6~207.3ms guard)
+        self.gate_on_ts = now
+        self.tbt_63e_ts = 0.0
+        self.tbt_63e_dist_m = None
+      elif not new_gate and self.gate_active:
+        # ON -> OFF falling edge: immediately purge stale 0x4CC / 0x63E
+        self.tbt_63e_ts = 0.0
+        self.tbt_63e_dist_m = None
+        self.tbt_4cc_ts = 0.0
+        self.tbt_4cc_dist_m = None
+      self.gate_active = new_gate
       self.gate_ts = now
     elif can_id == 0x4CC:
       self.icon = data[0]
+      self.b12_valid = (data[1:3] == b"\x00\x00")
       self.azimuth_raw = data[3]
       self.azimuth_deg = round(data[3] * 7.5, 1)
       self.tbt_4cc_dist_raw = int.from_bytes(data[4:6], "little")
@@ -242,6 +268,10 @@ class MCanDecoder:
       self.tbt_4cc_dec = (data[7] >> 4) & 0x0F
       self.tbt_4cc_dist_m = dist_to_meters(self.tbt_4cc_dist_raw, self.tbt_4cc_scale, self.tbt_4cc_dec)
       self.tbt_4cc_ts = now
+      # v2.4: 0x02 (reroute/search, 0m) or inactive icons or b[1..2]!=0000 immediately invalidate prior 0x63E
+      if self.icon in INACTIVE_ICONS or not self.b12_valid:
+        self.tbt_63e_ts = 0.0
+        self.tbt_63e_dist_m = None
     elif can_id == 0x63E:
       self.tbt_63e_scale = data[0] & 0x0F
       self.tbt_63e_dec = (data[0] >> 4) & 0x0F
@@ -271,11 +301,20 @@ class MCanDecoder:
       self.lane_ts = now
 
   def check_sync(self, now: float | None = None) -> bool:
-    """v2.2.2 unit-corrected 0x4CC <-> 0x63E sync guard (scale=0: 10m, scale=1: 100m)."""
+    """v2.4 unit-corrected 0x4CC <-> 0x63E sync guard + post-gate recovery hold."""
     if now is None:
       now = time.monotonic()
+    if self.icon in INACTIVE_ICONS or not self.b12_valid:
+      return False
     if (now - self.tbt_4cc_ts) > FRAME_STALE_S or (now - self.tbt_63e_ts) > FRAME_STALE_S:
       return False
+    # v2.4 reroute recovery guard: 0x63E must arrive AFTER 0x642 OFF->ON (+129.6~207.3ms)
+    # and 0x4CC must be from the same recovery wave (0x4CC leads 0x642 ON by +11.8~20.1ms)
+    if self.gate_on_ts > 0.0:
+      if self.tbt_63e_ts < self.gate_on_ts:
+        return False
+      if self.tbt_4cc_ts < (self.gate_on_ts - 0.05):
+        return False
     if self.tbt_4cc_scale not in (0, 1) or self.tbt_4cc_scale != self.tbt_63e_scale:
       return False
     if self.tbt_4cc_dist_m is None or self.tbt_63e_dist_m is None:
@@ -563,7 +602,7 @@ def build_ipc_payload(
   return {
     "version": BRIDGE_VERSION,
     "alive": alive,
-    "paused": PAUSE_FILE.exists(),
+    "paused": is_paused(),
     "ql_verified": ql_verified,
     "ts_mono": round(now_mono, 3),
     "ts_wall": round(time.time(), 3),
@@ -600,9 +639,10 @@ def run_bridge(port_override: str | None = None, once_seconds: float | None = No
     if once_seconds is not None and (time.monotonic() - t_start) >= once_seconds:
       break
 
-    if PAUSE_FILE.exists():
+    pf = active_pause_file()
+    if pf is not None:
       if last_err_log != "paused":
-        print(f"[ev9_mcan_bridge] PAUSED ({PAUSE_FILE}); serial port released", flush=True)
+        print(f"[ev9_mcan_bridge] PAUSED ({pf}); serial port released", flush=True)
         last_err_log = "paused"
       atomic_write_ipc(build_ipc_payload(alive=False, ql_verified=False, error="paused"))
       time.sleep(0.5)
@@ -647,7 +687,7 @@ def run_bridge(port_override: str | None = None, once_seconds: float | None = No
       last_hc = time.monotonic()
 
       while not stop:
-        if PAUSE_FILE.exists():
+        if is_paused():
           break
         now = time.monotonic()
         if once_seconds is not None and (now - t_start) >= once_seconds:
@@ -696,7 +736,17 @@ def run_bridge(port_override: str | None = None, once_seconds: float | None = No
           f"[ev9_mcan_bridge] CLOSED port={port} q={qc['raw']} (QC={qc['is_closed']})",
           flush=True,
         )
-      atomic_write_ipc(build_ipc_payload(alive=False, ql_verified=False, port=port, usb_id=usb_id, last_q=qc))
+      paused_now = is_paused()
+      atomic_write_ipc(
+        build_ipc_payload(
+          alive=False,
+          ql_verified=False,
+          port="" if paused_now else port,
+          usb_id="" if paused_now else usb_id,
+          last_q=qc,
+          error="paused" if paused_now else "",
+        )
+      )
 
   return 0
 
