@@ -67,7 +67,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - **`model_renderer.py`**: 앞차 **주황 사각형 박스(`_draw_lead_indicator`)** 제거
 - *(누적 유지: `v0.4.1 ~ v0.4.6`, `v0.3.1` Tailscale VPN, `v0.2.2` 조향 패치, `v0.1.1` `패치 pull`)*
 
-## v0.4.8.1 (도로 경계 코랄색 분리 + 차선 투명도·두께 완화 — `model_renderer.py`)
+## v0.4.8.2 (도로 경계 코랄색 분리 + 차선 투명도·두께 완화 — `model_renderer.py`)
 - **`model_renderer.py`**:
   - **도로 경계 (`roadEdges`, 가드레일·방음벽·연석)**: 흰색 → **차분한 코랄 `(220, 90, 90)`**, 투명도 상한 **`0.50`**, 두께 `0.16` → **`0.09`**
   - **일반 모델 차선 (`laneLines`)**: 투명도 상한 **`0.70` → `0.45`** (야간 눈부심 완화), 두께 내측 `0.16` → **`0.10`** / 외측 `0.12(·0.16)` → **`0.08`**
@@ -78,3 +78,6 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - **풀스크린 도로 영상 (`augmented_road_view.py`):** 우측 `60 px` 검은 띠를 제거해 OLED 전체 폭(`536×240`)으로 도로 영상 및 하단 페이드를 확장했습니다.
 - **초록 핸들 좌상단 복귀 (`hud_renderer.py`):** 코바 스타일 초록 핸들을 기존 좌상단(`margin_x=18, margin_y=18`)으로 되돌려 좌하단 도로 시야를 비웠습니다.
 - **`vNAVI` / `NAVI` 우측 하단 정렬 (`hud_renderer.py`):** DM 숨김 자리(우측 하단)에 배치하고 상단 신호등/신뢰구 중심선(`rect.width - 24`)에 X축 중앙 정렬(`font 16`, 외곽선/그림자 강화)했습니다.
+
+### v0.4.8.2 변경 사항
+- **내비게이션 솔리드 화살표 아이콘 (`hud_renderer.py`)**: 우측 하단 `vNAVI` / `NAVI` 텍스트를 `38×38 px` 솔리드 GPS 화살표 아이콘(어두운 그림자·외곽선 포함)으로 교체해 주간 도로 영상 위 시인성을 높이고, 상단 신호등(`rect.width - 24`)과 가로 중앙 정렬을 유지했습니다. (`vNAVI` 활성 시 하늘색, 순정 `NAVI` 활성 시 주황색, 비활성 시 숨김)

@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.4.8.1"
+PATCH_VERSION = "v0.4.8.2"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -772,10 +772,36 @@ HUD_NAVI_POS_COLOR_OLD = """      x = int(panel_x + panel_w * 0.60 - 26)
       y = int(panel_y + panel_h * 0.82)
       navi_color = rl.Color(199, 125, 255, 230) if navi_color_mode == 3 else rl.Color(244, 172, 54, 230)
       draw_text_ui_style(navi_label, x, y, 26, navi_color, font=self._font_display, border_width=1.0, shadow_offset=8.0, align="left_top", y_offset=0.0)"""
-HUD_NAVI_POS_COLOR_NEW = f"""      x = int(rect.x + rect.width - 24)  # [{PATCH_MARKER}_V0481_NAVI_BR] bottom-right (DM slot), X-center aligned with top-right traffic light
+HUD_NAVI_V0481_NEW = f"""      x = int(rect.x + rect.width - 24)  # [{PATCH_MARKER}_V0481_NAVI_BR] bottom-right (DM slot), X-center aligned with top-right traffic light
       y = int(rect.y + rect.height - 26)
       navi_color = rl.Color(90, 200, 255, 230) if navi_color_mode == 3 else rl.Color(255, 145, 0, 230)  # vNAVI sky blue / NAVI orange
       draw_text_ui_style(navi_label, x, y, 16, navi_color, font=self._font_display, border_width=1.5, shadow_offset=3.0, align="center", y_offset=0.0)"""
+
+HUD_NAVI_POS_COLOR_NEW = f"""      cx = float(rect.x + rect.width - 24)  # [{PATCH_MARKER}_V0482_NAVI_ICON] 38x38 solid GPS arrow, X-center aligned with top-right traffic light
+      cy = float(rect.y + rect.height - 26)
+      navi_color = rl.Color(90, 200, 255, 235) if navi_color_mode == 3 else rl.Color(255, 145, 0, 235)  # vNAVI sky blue / NAVI orange
+      _sh = rl.Color(0, 0, 0, 175)
+      _ol = rl.Color(0, 0, 0, 200)
+      _t = rl.Vector2(cx + 16.0, cy - 16.0)
+      _l = rl.Vector2(cx - 17.0, cy - 2.0)
+      _n = rl.Vector2(cx - 2.0, cy + 2.0)
+      _b = rl.Vector2(cx + 2.0, cy + 17.0)
+      _st = rl.Vector2(_t.x + 2.0, _t.y + 2.0)
+      _sl = rl.Vector2(_l.x + 2.0, _l.y + 2.0)
+      _sn = rl.Vector2(_n.x + 2.0, _n.y + 2.0)
+      _sb = rl.Vector2(_b.x + 2.0, _b.y + 2.0)
+      rl.draw_triangle(_st, _sl, _sn, _sh)
+      rl.draw_triangle(_st, _sn, _sb, _sh)
+      rl.draw_line_ex(_t, _l, 3.5, _ol)
+      rl.draw_line_ex(_l, _n, 3.5, _ol)
+      rl.draw_line_ex(_n, _b, 3.5, _ol)
+      rl.draw_line_ex(_b, _t, 3.5, _ol)
+      rl.draw_triangle(_t, _l, _n, navi_color)
+      rl.draw_triangle(_t, _n, _b, navi_color)
+      rl.draw_line_ex(_t, _l, 1.5, navi_color)
+      rl.draw_line_ex(_l, _n, 1.5, navi_color)
+      rl.draw_line_ex(_n, _b, 1.5, navi_color)
+      rl.draw_line_ex(_b, _t, 1.5, navi_color)"""
 
 ARV_FULLSCREEN_OLD = """    self._content_rect = rl.Rectangle(
       self.rect.x,
@@ -947,7 +973,7 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("hud:hide_decel_badge", lambda t: replace_once(t, HUD_DECEL_BADGE_OLD, HUD_DECEL_BADGE_NEW, f"[{PATCH_MARKER}_V045_HIDE_DECEL_BADGE]")),
                 ("hud:hide_cur_speed", lambda t: replace_once(t, HUD_CUR_SPEED_OLD, HUD_CUR_SPEED_NEW, f"[{PATCH_MARKER}_V047_HIDE_CUR_SPEED]")),
                 ("hud:hide_set_speed", lambda t: replace_once(t, HUD_SET_SPEED_OLD, HUD_SET_SPEED_NEW, f"[{PATCH_MARKER}_V047_HIDE_SET_SPEED]")),
-                ("hud:navi_br_center", lambda t: replace_once(t, HUD_NAVI_POS_COLOR_OLD, HUD_NAVI_POS_COLOR_NEW, f"[{PATCH_MARKER}_V0481_NAVI_BR]")),
+                ("hud:navi_icon_br", lambda t: replace_once(t, HUD_NAVI_POS_COLOR_OLD, HUD_NAVI_POS_COLOR_NEW, f"[{PATCH_MARKER}_V0482_NAVI_ICON]")),
             ],
         ),
         (
@@ -1124,6 +1150,7 @@ def revert_all(repo: Path) -> int:
                         (HUD_MODE_TEXT_NEW, HUD_MODE_TEXT_OLD),
                         (HUD_DECEL_BADGE_NEW, HUD_DECEL_BADGE_OLD),
                         (HUD_NAVI_POS_COLOR_NEW, HUD_NAVI_POS_COLOR_OLD),
+                        (HUD_NAVI_V0481_NEW, HUD_NAVI_POS_COLOR_OLD),
                         (HUD_NAVI_V047_NEW, HUD_NAVI_V047_OLD),
                     )
                 ][-1]
