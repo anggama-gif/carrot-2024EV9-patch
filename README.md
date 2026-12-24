@@ -89,7 +89,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 
 #### 화면 시안 (`536×240` Comma 4 OLED)
 **일반 주행 모드**
-![일반 주행 모드 시안](assets/preview_driving_v049.png)
+![일반 주행 모드 시안](preview_driving_v049.png)
 
 **시계 모드 (0.6초 롱프레스 전환)**
-![시계 모드 시안](assets/preview_clock_v049.png)
+![시계 모드 시안](preview_clock_v049.png)
