@@ -138,3 +138,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 ## v0.5.0.1 변경 사항 (AGNOS 권한 자동 처리)
 
 - **AGNOS devtmpfs 환경 대응 (`ev9_mcan_bridge.py`)**: Comma 4 AGNOS에 `udev`/`mdev`가 없음을 확인해, `ad50:60c4`(`cdc_acm`) 검증 통과 후 `PermissionError` 발생 시 브리지가 직접 `sudo -n chown/chmod 0660`으로 포트 권한을 확보합니다(루트 파일시스템 수정·별도 udev 설정 불필요).
+
+## v0.5.0.2 변경 사항 (Raw 로깅 병행용 일시정지 플래그)
+
+- **안전 일시정지·재개 (`/tmp/ev9_mcan_pause`, `ev9_mcan_bridge.py`)**: `touch /tmp/ev9_mcan_pause` 생성 시 브리지가 즉시 `C\r → Q\r (QC)`로 채널을 닫고 시리얼 포트·`flock`을 반납한 채 대기합니다(`openpilot manager` 재기동 충돌 없이 4차 Raw M-CAN 로거 단독 실행 가능). `rm -f /tmp/ev9_mcan_pause` 삭제 시 0.5초 이내 자동으로 `QL` Listen-Only 재개.

@@ -27,10 +27,11 @@ import termios
 import time
 import tty
 
-BRIDGE_VERSION = "v0.5.0.1"
+BRIDGE_VERSION = "v0.5.0.2"
 ALLOWED_USB_IDS = (("ad50", "60c4"),)
 REQUIRED_FW_SUBSTR = b"carrot-b1-slcan-2"
 IPC_PATH = Path("/dev/shm/ev9_mcan_tbt.json")
+PAUSE_FILE = Path("/tmp/ev9_mcan_pause")
 PUBLISH_INTERVAL_S = 0.2
 HEALTH_CHECK_INTERVAL_S = 5.0
 FRAME_STALE_S = 1.0
@@ -523,6 +524,7 @@ def build_ipc_payload(
   return {
     "version": BRIDGE_VERSION,
     "alive": alive,
+    "paused": PAUSE_FILE.exists(),
     "ql_verified": ql_verified,
     "ts_mono": round(now_mono, 3),
     "ts_wall": round(time.time(), 3),
@@ -553,6 +555,14 @@ def run_bridge(port_override: str | None = None, once_seconds: float | None = No
   while not stop:
     if once_seconds is not None and (time.monotonic() - t_start) >= once_seconds:
       break
+
+    if PAUSE_FILE.exists():
+      if last_err_log != "paused":
+        print(f"[ev9_mcan_bridge] PAUSED ({PAUSE_FILE}); serial port released", flush=True)
+        last_err_log = "paused"
+      atomic_write_ipc(build_ipc_payload(alive=False, ql_verified=False, error="paused"))
+      time.sleep(0.5)
+      continue
 
     try:
       if port_override:
@@ -593,6 +603,8 @@ def run_bridge(port_override: str | None = None, once_seconds: float | None = No
       last_hc = time.monotonic()
 
       while not stop:
+        if PAUSE_FILE.exists():
+          break
         now = time.monotonic()
         if once_seconds is not None and (now - t_start) >= once_seconds:
           stop = True
