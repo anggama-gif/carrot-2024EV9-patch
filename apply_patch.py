@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.4.9"
+PATCH_VERSION = "v0.4.9.1"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -777,11 +777,37 @@ HUD_NAVI_V0481_NEW = f"""      x = int(rect.x + rect.width - 24)  # [{PATCH_MARK
       navi_color = rl.Color(90, 200, 255, 230) if navi_color_mode == 3 else rl.Color(255, 145, 0, 230)  # vNAVI sky blue / NAVI orange
       draw_text_ui_style(navi_label, x, y, 16, navi_color, font=self._font_display, border_width=1.5, shadow_offset=3.0, align="center", y_offset=0.0)"""
 
-HUD_NAVI_POS_COLOR_NEW = f"""      cx = float(rect.x + rect.width - 24)  # [{PATCH_MARKER}_V0482_NAVI_ICON] 38x38 solid GPS arrow, X-center aligned with top-right traffic light
+HUD_NAVI_V0482_NEW = f"""      cx = float(rect.x + rect.width - 24)  # [{PATCH_MARKER}_V0482_NAVI_ICON] 38x38 solid GPS arrow, X-center aligned with top-right traffic light
       cy = float(rect.y + rect.height - 26)
       navi_color = rl.Color(90, 200, 255, 235) if navi_color_mode == 3 else rl.Color(255, 145, 0, 235)  # vNAVI sky blue / NAVI orange
       _sh = rl.Color(0, 0, 0, 175)
       _ol = rl.Color(0, 0, 0, 200)
+      _t = rl.Vector2(cx + 16.0, cy - 16.0)
+      _l = rl.Vector2(cx - 17.0, cy - 2.0)
+      _n = rl.Vector2(cx - 2.0, cy + 2.0)
+      _b = rl.Vector2(cx + 2.0, cy + 17.0)
+      _st = rl.Vector2(_t.x + 2.0, _t.y + 2.0)
+      _sl = rl.Vector2(_l.x + 2.0, _l.y + 2.0)
+      _sn = rl.Vector2(_n.x + 2.0, _n.y + 2.0)
+      _sb = rl.Vector2(_b.x + 2.0, _b.y + 2.0)
+      rl.draw_triangle(_st, _sl, _sn, _sh)
+      rl.draw_triangle(_st, _sn, _sb, _sh)
+      rl.draw_line_ex(_t, _l, 3.5, _ol)
+      rl.draw_line_ex(_l, _n, 3.5, _ol)
+      rl.draw_line_ex(_n, _b, 3.5, _ol)
+      rl.draw_line_ex(_b, _t, 3.5, _ol)
+      rl.draw_triangle(_t, _l, _n, navi_color)
+      rl.draw_triangle(_t, _n, _b, navi_color)
+      rl.draw_line_ex(_t, _l, 1.5, navi_color)
+      rl.draw_line_ex(_l, _n, 1.5, navi_color)
+      rl.draw_line_ex(_n, _b, 1.5, navi_color)
+      rl.draw_line_ex(_b, _t, 1.5, navi_color)"""
+
+HUD_NAVI_POS_COLOR_NEW = f"""      cx = float(rect.x + rect.width - 42)  # [{PATCH_MARKER}_V0491_NAVI_ICON] 38x38 solid GPS arrow, 18px margin aligned with top-right traffic light
+      cy = float(rect.y + rect.height - 42)
+      navi_color = rl.Color(90, 200, 255, 170) if navi_color_mode == 3 else rl.Color(255, 145, 0, 170)  # vNAVI sky blue / NAVI orange (~67% alpha)
+      _sh = rl.Color(0, 0, 0, 95)
+      _ol = rl.Color(0, 0, 0, 115)
       _t = rl.Vector2(cx + 16.0, cy - 16.0)
       _l = rl.Vector2(cx - 17.0, cy - 2.0)
       _n = rl.Vector2(cx - 2.0, cy + 2.0)
@@ -851,7 +877,7 @@ ARV_CLOCK_MOUSE_OLD = """  def _handle_mouse_release(self, mouse_pos: MousePos):
     if self._bookmark_icon.interacting():
       return"""
 
-ARV_CLOCK_MOUSE_NEW = f"""  def _ev9_toggle_clock_mode(self) -> None:  # [{PATCH_MARKER}_V049_CLOCK_MOUSE]
+ARV_CLOCK_MOUSE_V049_NEW = f"""  def _ev9_toggle_clock_mode(self) -> None:  # [{PATCH_MARKER}_V049_CLOCK_MOUSE]
     self._ev9_clock_mode = not self._ev9_clock_mode
     self._ev9_clock_offset = (0, 0)
     self._ev9_clock_next_move = time.monotonic() + 600.0
@@ -885,6 +911,101 @@ ARV_CLOCK_MOUSE_NEW = f"""  def _ev9_toggle_clock_mode(self) -> None:  # [{PATCH
       self._ev9_clock_next_move = now_m + 600.0
     elif now_m >= self._ev9_clock_next_move:
       safe_w = max(0.0, rect.width - 164.0 - block_w)
+      safe_h = max(0.0, rect.height - 40.0 - block_h)
+      max_dx = int(min(24.0, safe_w * 0.5))
+      max_dy = int(min(20.0, safe_h * 0.5))
+      self._ev9_clock_offset = (
+        _rand.randint(-max_dx, max_dx) if max_dx > 0 else 0,
+        _rand.randint(-max_dy, max_dy) if max_dy > 0 else 0,
+      )
+      self._ev9_clock_next_move = now_m + 600.0
+    cx = rect.x + rect.width * 0.5 + self._ev9_clock_offset[0]
+    cy = rect.y + rect.height * 0.5 + self._ev9_clock_offset[1]
+    top_y = cy - block_h * 0.5
+    cur_x = cx - time_w * 0.5
+    t_col = rl.Color(220, 220, 220, 255)
+    for _ch in time_str:
+      if _ch in "0123456789":
+        _cw = rl.measure_text_ex(self._ev9_clock_font_time, _ch, t_size, 0).x
+        rl.draw_text_ex(self._ev9_clock_font_time, _ch, rl.Vector2(cur_x + (cell - _cw) * 0.5, top_y), t_size, 0, t_col)
+        cur_x += cell
+      else:
+        rl.draw_text_ex(self._ev9_clock_font_time, _ch, rl.Vector2(cur_x, top_y), t_size, 0, t_col)
+        cur_x += colon_w
+    d_col = rl.Color(150, 150, 150, 255)
+    rl.draw_text_ex(
+      self._ev9_clock_font_date,
+      date_str,
+      rl.Vector2(cx - date_sz.x * 0.5, top_y + t_size + 4.0),
+      d_size,
+      0,
+      d_col,
+    )
+
+  def _handle_mouse_event(self, mouse_event: MouseEvent):
+    if ui_state.started:
+      if mouse_event.left_pressed:
+        if (self.rect.x <= mouse_event.pos.x <= self.rect.x + self.rect.width and
+            self.rect.y <= mouse_event.pos.y <= self.rect.y + self.rect.height):
+          self._ev9_lp_start_t = time.monotonic()
+          self._ev9_lp_pos = (mouse_event.pos.x, mouse_event.pos.y)
+          self._ev9_lp_fired = False
+      elif mouse_event.left_down and self._ev9_lp_start_t > 0.0 and not self._ev9_lp_fired:
+        if (abs(mouse_event.pos.x - self._ev9_lp_pos[0]) > 18.0 or
+            abs(mouse_event.pos.y - self._ev9_lp_pos[1]) > 18.0):
+          self._ev9_lp_start_t = 0.0
+        elif time.monotonic() - self._ev9_lp_start_t >= 0.6:
+          self._ev9_toggle_clock_mode()
+          self._ev9_lp_fired = True
+          self._ev9_lp_suppress_release = True
+      elif mouse_event.left_released:
+        self._ev9_lp_start_t = 0.0
+    else:
+      self._ev9_lp_start_t = 0.0
+    super()._handle_mouse_event(mouse_event)
+
+  def _handle_mouse_release(self, mouse_pos: MousePos):
+    if self._ev9_lp_suppress_release:
+      self._ev9_lp_suppress_release = False
+      return
+    # Don't trigger click callback if bookmark was triggered
+    if self._bookmark_icon.interacting():
+      return"""
+
+ARV_CLOCK_MOUSE_NEW = f"""  def _ev9_toggle_clock_mode(self) -> None:  # [{PATCH_MARKER}_V049_CLOCK_MOUSE]
+    self._ev9_clock_mode = not self._ev9_clock_mode
+    self._ev9_clock_offset = (0, 0)
+    self._ev9_clock_next_move = time.monotonic() + 600.0
+    try:
+      with open(self._ev9_clock_file, "w", encoding="utf-8") as _f:
+        _f.write("1" if self._ev9_clock_mode else "0")
+    except Exception:
+      pass
+
+  def _ev9_draw_clock(self, rect: rl.Rectangle) -> None:
+    import random as _rand
+    now_m = time.monotonic()
+    lt = time.localtime()
+    _wdays = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+    time_str = f"{{lt.tm_hour:02d}}:{{lt.tm_min:02d}}:{{lt.tm_sec:02d}}"
+    date_str = f"{{lt.tm_year:04d}}.{{lt.tm_mon:02d}}.{{lt.tm_mday:02d}} {{_wdays[lt.tm_wday]}}"
+    t_size = 76.0
+    d_size = 32.0
+    if self._ev9_clock_digit_cell <= 0.0:
+      self._ev9_clock_digit_cell = max(
+        rl.measure_text_ex(self._ev9_clock_font_time, _d, t_size, 0).x for _d in "0123456789"
+      )
+    cell = self._ev9_clock_digit_cell
+    colon_w = rl.measure_text_ex(self._ev9_clock_font_time, ":", t_size, 0).x
+    time_w = cell * 6.0 + colon_w * 2.0
+    date_sz = rl.measure_text_ex(self._ev9_clock_font_date, date_str, d_size, 0)
+    block_w = max(time_w, date_sz.x)
+    block_h = t_size + 4.0 + d_size
+    if self._ev9_clock_next_move == 0.0:
+      self._ev9_clock_offset = (0, 0)
+      self._ev9_clock_next_move = now_m + 600.0
+    elif now_m >= self._ev9_clock_next_move:
+      safe_w = max(0.0, rect.width - 180.0 - block_w)
       safe_h = max(0.0, rect.height - 40.0 - block_h)
       max_dx = int(min(24.0, safe_w * 0.5))
       max_dy = int(min(20.0, safe_h * 0.5))
@@ -1035,6 +1156,37 @@ ARV_CLOCK_RENDER_NEW = f"""    if ui_state.started and self._ev9_lp_start_t > 0.
 ARV_CLOCK_OBD_OLD = "    self._hud_renderer.draw_obd_tires_side(self.rect)  # side column, under the traffic light / confidence ball"
 ARV_CLOCK_OBD_NEW = f"""    if not _ev9_clock_active:  # [{PATCH_MARKER}_V049_CLOCK_HIDE_OBD]
       self._hud_renderer.draw_obd_tires_side(self.rect)  # side column, under the traffic light / confidence ball"""
+
+# ---------------------------------------------------------------------------
+# 14. EV9 v0.4.9.1 UI Module K: Top-Right TrafficLight & ConfidenceBall 18px Margin
+#     Matches left wheel margin_x=18, margin_y=18 for symmetric corner framing.
+# ---------------------------------------------------------------------------
+TL_POS_OLD = """    center_x = content_rect.x + content_rect.width - self._radius
+    center_y = self.rect.y + self._radius"""
+TL_POS_NEW = f"""    center_x = content_rect.x + content_rect.width - self._radius - 18  # [{PATCH_MARKER}_V0491_TL_MARGIN] 18px right/top margin matching wheel
+    center_y = self.rect.y + self._radius + 18"""
+
+CB_GRAD_OLD = """  # Draw a square with the gradient
+  rl.draw_rectangle_gradient_v(int(center_x - radius), int(center_y - radius),
+                               radius * 2, radius * 2,
+                               top, bottom)
+
+  # Paint over square with a ring
+  outer_radius = math.ceil(radius * math.sqrt(2)) + 1
+  rl.draw_ring(rl.Vector2(int(center_x), int(center_y)), radius, outer_radius,
+               0.0, 360.0,
+               20, rl.BLACK)"""
+CB_GRAD_NEW = f"""  # [{PATCH_MARKER}_V0491_CB_ALPHA] true translucent circle gradient (~68% alpha, no black masking ring)
+  _top = rl.Color(top.r, top.g, top.b, int(top.a * 0.68))
+  _bot = rl.Color(bottom.r, bottom.g, bottom.b, int(bottom.a * 0.68))
+  rl.draw_circle_gradient(int(center_x), int(center_y), float(radius), _top, _bot)"""
+
+CB_Y_OLD = "    dot_height = (1 - self._confidence_filter.x) * (content_rect.height - 2 * status_dot_radius) + status_dot_radius"
+CB_Y_NEW = f"    dot_height = (1 - self._confidence_filter.x) * (content_rect.height - 2 * status_dot_radius - 36) + status_dot_radius + 18  # [{PATCH_MARKER}_V0491_CB_Y]"
+
+CB_X_OLD = "    draw_circle_gradient(content_rect.x + content_rect.width - status_dot_radius,"
+CB_X_NEW = f"    draw_circle_gradient(content_rect.x + content_rect.width - status_dot_radius - 18,  # [{PATCH_MARKER}_V0491_CB_X]"
+
 
 MODEL_LEAD_BOX_OLD = """    if render_lead_indicator and radar_state:
       self._draw_lead_indicator()"""
@@ -1190,7 +1342,7 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("hud:hide_decel_badge", lambda t: replace_once(t, HUD_DECEL_BADGE_OLD, HUD_DECEL_BADGE_NEW, f"[{PATCH_MARKER}_V045_HIDE_DECEL_BADGE]")),
                 ("hud:hide_cur_speed", lambda t: replace_once(t, HUD_CUR_SPEED_OLD, HUD_CUR_SPEED_NEW, f"[{PATCH_MARKER}_V047_HIDE_CUR_SPEED]")),
                 ("hud:hide_set_speed", lambda t: replace_once(t, HUD_SET_SPEED_OLD, HUD_SET_SPEED_NEW, f"[{PATCH_MARKER}_V047_HIDE_SET_SPEED]")),
-                ("hud:navi_icon_br", lambda t: replace_once(t, HUD_NAVI_POS_COLOR_OLD, HUD_NAVI_POS_COLOR_NEW, f"[{PATCH_MARKER}_V0482_NAVI_ICON]")),
+                ("hud:navi_icon_br", lambda t: replace_once(t, HUD_NAVI_POS_COLOR_OLD, HUD_NAVI_POS_COLOR_NEW, f"[{PATCH_MARKER}_V0491_NAVI_ICON]")),
             ],
         ),
         (
@@ -1211,6 +1363,20 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("ui:clock_mouse", lambda t: replace_once(t, ARV_CLOCK_MOUSE_OLD, ARV_CLOCK_MOUSE_NEW, f"[{PATCH_MARKER}_V049_CLOCK_MOUSE]")),
                 ("ui:clock_render", lambda t: replace_once(t, ARV_CLOCK_RENDER_OLD, ARV_CLOCK_RENDER_NEW, f"[{PATCH_MARKER}_V049_CLOCK_RENDER]")),
                 ("ui:clock_hide_obd", lambda t: replace_once(t, ARV_CLOCK_OBD_OLD, ARV_CLOCK_OBD_NEW, f"[{PATCH_MARKER}_V049_CLOCK_HIDE_OBD]")),
+            ],
+        ),
+        (
+            repo / "openpilot/selfdrive/ui/mici/onroad/traffic_light.py",
+            [
+                ("tl:margin_18", lambda t: replace_once(t, TL_POS_OLD, TL_POS_NEW, f"[{PATCH_MARKER}_V0491_TL_MARGIN]")),
+            ],
+        ),
+        (
+            repo / "openpilot/selfdrive/ui/mici/onroad/confidence_ball.py",
+            [
+                ("cb:translucent_circle", lambda t: replace_once(t, CB_GRAD_OLD, CB_GRAD_NEW, f"[{PATCH_MARKER}_V0491_CB_ALPHA]")),
+                ("cb:margin_y_18", lambda t: replace_once(t, CB_Y_OLD, CB_Y_NEW, f"[{PATCH_MARKER}_V0491_CB_Y]")),
+                ("cb:margin_x_18", lambda t: replace_once(t, CB_X_OLD, CB_X_NEW, f"[{PATCH_MARKER}_V0491_CB_X]")),
             ],
         ),
         (
@@ -1338,6 +1504,7 @@ def revert_all(repo: Path) -> int:
                         (ARV_CLOCK_OBD_NEW, ARV_CLOCK_OBD_OLD),
                         (ARV_CLOCK_RENDER_NEW, ARV_CLOCK_RENDER_OLD),
                         (ARV_CLOCK_MOUSE_NEW, ARV_CLOCK_MOUSE_OLD),
+                        (ARV_CLOCK_MOUSE_V049_NEW, ARV_CLOCK_MOUSE_OLD),
                         (ARV_HIDE_DM_NEW, ARV_HIDE_DM_OLD),
                         (ARV_FADE_FULL_NEW, ARV_FADE_FULL_OLD),
                         (ARV_FULLSCREEN_NEW, ARV_FULLSCREEN_OLD),
@@ -1377,6 +1544,7 @@ def revert_all(repo: Path) -> int:
                         (HUD_MODE_TEXT_NEW, HUD_MODE_TEXT_OLD),
                         (HUD_DECEL_BADGE_NEW, HUD_DECEL_BADGE_OLD),
                         (HUD_NAVI_POS_COLOR_NEW, HUD_NAVI_POS_COLOR_OLD),
+                        (HUD_NAVI_V0482_NEW, HUD_NAVI_POS_COLOR_OLD),
                         (HUD_NAVI_V0481_NEW, HUD_NAVI_POS_COLOR_OLD),
                         (HUD_NAVI_V047_NEW, HUD_NAVI_V047_OLD),
                     )
@@ -1392,6 +1560,14 @@ def revert_all(repo: Path) -> int:
                 )[0],
                 ALERT_LH_NEW, ALERT_LH_OLD,
             )[0],
+        ),
+        (
+            repo / "openpilot/selfdrive/ui/mici/onroad/traffic_light.py",
+            lambda t: revert_replace(t, TL_POS_NEW, TL_POS_OLD)[0],
+        ),
+        (
+            repo / "openpilot/selfdrive/ui/mici/onroad/confidence_ball.py",
+            lambda t: revert_replace(revert_replace(revert_replace(t, CB_X_NEW, CB_X_OLD)[0], CB_Y_NEW, CB_Y_OLD)[0], CB_GRAD_NEW, CB_GRAD_OLD)[0],
         ),
         (
             repo / "openpilot/selfdrive/ui/mici/onroad/model_renderer.py",

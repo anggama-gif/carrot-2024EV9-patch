@@ -118,3 +118,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - **핵심 아이콘 유지 & 경고 우선**: 시계 모드에서도 좌상단 초록 핸들·우상단 신호등/신뢰구·우하단 내비 화살표 아이콘을 유지하며, 주행 경고(Alert) 발생 시 시계를 자동 숨김 처리해 경고를 최우선으로 표시합니다.
 
 ![v0.4.9 시계 모드 시안](preview_clock_v049.png)
+
+### v0.4.9.1 변경 사항
+- **우측 상단 신호등/신뢰구 & 우측 하단 내비 아이콘 `18 px` 여백 대칭 (`traffic_light.py` · `confidence_ball.py` · `hud_renderer.py`)**: 화면 모서리에 딱 붙어 있던 우상단 신호등/신뢰구에 좌상단 핸들(`margin 18 px`)과 동일한 상단·우측 `18 px` 여백을 적용하고, 우하단 내비 화살표도 같은 X축 중심(`rect.width - 42`) 및 하단 `18 px` 여백(`rect.height - 42`)으로 대칭 정렬했습니다.
+- **신호등·신뢰구·내비 화살표 반투명 적용 (`confidence_ball.py` · `hud_renderer.py`)**: 신호등/신뢰구의 검은 사각 마스킹 링을 제거하고 순정 `rl.draw_circle_gradient` 기반 **약 68% 반투명**으로 전환했으며, 우하단 내비 화살표도 **약 67% 반투명**(`alpha 170`, 외곽 그림자 완화)으로 통일해 도로 영상과 자연스럽게 어우러지게 개선했습니다.
