@@ -21,12 +21,13 @@ import os
 from pathlib import Path
 import select
 import signal
+import subprocess
 import sys
 import termios
 import time
 import tty
 
-BRIDGE_VERSION = "v0.5"
+BRIDGE_VERSION = "v0.5.0.1"
 ALLOWED_USB_IDS = (("ad50", "60c4"),)
 REQUIRED_FW_SUBSTR = b"carrot-b1-slcan-2"
 IPC_PATH = Path("/dev/shm/ev9_mcan_tbt.json")
@@ -385,9 +386,19 @@ class FailClosedSlcanSession:
             decoder.feed(parsed[0], parsed[1])
     raise TimeoutError("Timed out waiting for Q\\r status response")
 
+  def _ensure_port_access(self) -> None:
+    """AGNOS has no udev/mdev; fix root:root 0600 on verified ad50:60c4 via sudo -n."""
+    gid = str(os.getgid())
+    subprocess.run(["sudo", "-n", "chown", f"0:{gid}", self.port], check=False, timeout=3)
+    subprocess.run(["sudo", "-n", "chmod", "0660", self.port], check=False, timeout=3)
+
   def open_listen_only(self) -> None:
     """Execute exact verified Fail-Closed sequence: V -> C -> S6 -> M1 -> O -> Q (QL)."""
-    fd = os.open(self.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    try:
+      fd = os.open(self.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    except PermissionError:
+      self._ensure_port_access()
+      fd = os.open(self.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
     try:
       fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
       self._configure_serial(fd)

@@ -134,3 +134,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
   - 검증된 스냅샷을 `/dev/shm/ev9_mcan_tbt.json`에 원자적으로 발행하며 `pandad`·`can`·`sendcan`·DM 레이어와 완전히 격리됩니다(`canfd_ev4_navi = False` 유지).
 - **`carrot_serv.py` 격리 IPC 연동**: `_apply_vehicle_navi_tbt()`에서 외부 내비·Bus 0 TBT가 비활성일 때만 `ql_verified`·`gate_active`·`sync_ok`·TTL(1.5 s)을 모두 통과한 M-CAN TBT를 소비합니다(`VehicleNaviRouteDrive` OFF 시 순수 관측 모드).
 - **udev 권한 1회 설정 (`setup_mcan_udev.sh`)**: `comma` 계정이 `/dev/ttyACM0`(`ad50:60c4`)에 접근할 수 있도록 `/etc/udev/rules.d/99-ev9-canable.rules`를 설치합니다.
+
+## v0.5.0.1 변경 사항 (AGNOS 권한 자동 처리)
+
+- **AGNOS devtmpfs 환경 대응 (`ev9_mcan_bridge.py`)**: Comma 4 AGNOS에 `udev`/`mdev`가 없음을 확인해, `ad50:60c4`(`cdc_acm`) 검증 통과 후 `PermissionError` 발생 시 브리지가 직접 `sudo -n chown/chmod 0660`으로 포트 권한을 확보합니다(루트 파일시스템 수정·별도 udev 설정 불필요).
