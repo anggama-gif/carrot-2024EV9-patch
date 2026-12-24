@@ -123,7 +123,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - **우측 상단 신호등/신뢰구 & 우측 하단 내비 아이콘 `18 px` 여백 대칭 (`traffic_light.py` · `confidence_ball.py` · `hud_renderer.py`)**: 화면 모서리에 딱 붙어 있던 우상단 신호등/신뢰구에 좌상단 핸들(`margin 18 px`)과 동일한 상단·우측 `18 px` 여백을 적용하고, 우하단 내비 화살표도 같은 X축 중심(`rect.width - 42`) 및 하단 `18 px` 여백(`rect.height - 42`)으로 대칭 정렬했습니다.
 - **신호등·신뢰구·내비 화살표 반투명 적용 (`confidence_ball.py` · `hud_renderer.py`)**: 신호등/신뢰구의 검은 사각 마스킹 링을 제거하고 순정 `rl.draw_circle_gradient` 기반 **약 68% 반투명**으로 전환했으며, 우하단 내비 화살표도 **약 67% 반투명**(`alpha 170`, 외곽 그림자 완화)으로 통일해 도로 영상과 자연스럽게 어우러지게 개선했습니다.
 
-### v0.5 변경 사항 (EV9 순정 M-CAN HS Read-Only 브리지)
+### v0.4.9.2 변경 사항
+- **신호등/신뢰구 크래시 핫픽스 (`confidence_ball.py`)**: `v0.4.9.1`에서 사용한 `rl.draw_circle_gradient` 대신 `carrot-wip`에서 검증된 `rl.draw_circle` 2중 레이어 반투명 원(약 68% 투명도, 검은 마스킹 링 제거)으로 교체해 온로드 진입 시 UI 재시작 루프를 해결했습니다.
+
+## v0.5 변경 사항 (EV9 순정 M-CAN HS Read-Only 브리지)
 
 - **독립 Listen-Only M-CAN 브리지 (`ev9_mcan_bridge.py` · `process_config.py`)**:
   - `ad50:60c4` (MKS CANable V2.0 Pro, `carrot-b1-slcan-2`) 장치를 자동 탐지하고, `V\r`(`carrot-b1-slcan-2` 확인) → `C\r → S6\r → M1\r → O\r → Q\r`(`QL` 확인) Fail-Closed 시퀀스로만 엽니다(TX 명령 완전 미포함, Normal 모드 폴백 금지, 종료 시 `C\r → Q\r` `QC` 확인).
@@ -131,6 +134,3 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
   - 검증된 스냅샷을 `/dev/shm/ev9_mcan_tbt.json`에 원자적으로 발행하며 `pandad`·`can`·`sendcan`·DM 레이어와 완전히 격리됩니다(`canfd_ev4_navi = False` 유지).
 - **`carrot_serv.py` 격리 IPC 연동**: `_apply_vehicle_navi_tbt()`에서 외부 내비·Bus 0 TBT가 비활성일 때만 `ql_verified`·`gate_active`·`sync_ok`·TTL(1.5 s)을 모두 통과한 M-CAN TBT를 소비합니다(`VehicleNaviRouteDrive` OFF 시 순수 관측 모드).
 - **udev 권한 1회 설정 (`setup_mcan_udev.sh`)**: `comma` 계정이 `/dev/ttyACM0`(`ad50:60c4`)에 접근할 수 있도록 `/etc/udev/rules.d/99-ev9-canable.rules`를 설치합니다.
-
-## v0.4.9.2 변경 사항
-- **신호등/신뢰구 크래시 핫픽스 (`confidence_ball.py`)**: `v0.4.9.1`에서 사용한 `rl.draw_circle_gradient` 대신 `carrot-wip`에서 검증된 `rl.draw_circle` 2중 레이어 반투명 원(약 68% 투명도, 검은 마스킹 링 제거)으로 교체해 온로드 진입 시 UI 재시작 루프를 해결했습니다.
