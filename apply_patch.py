@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.5.0.5"
+PATCH_VERSION = "v0.5.0.6"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -1334,7 +1334,7 @@ CSERV_MCAN_OLD = """    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
     display_type = int(getattr(CS, "vehicleNaviTurnDisplayType", 0))
     horizon_turn = int(getattr(CS, "vehicleNaviTurnSource", 0)) == 2"""
 
-CSERV_MCAN_NEW = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
+CSERV_MCAN_LEGACY_V05 = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
     turn_dist = float(getattr(CS, "vehicleNaviTurnDistance", 0.0))
     display_type = int(getattr(CS, "vehicleNaviTurnDisplayType", 0))
     horizon_turn = int(getattr(CS, "vehicleNaviTurnSource", 0)) == 2
@@ -1352,6 +1352,41 @@ CSERV_MCAN_NEW = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
           horizon_turn = False
       except Exception:
         pass"""
+
+CSERV_MCAN_NEW = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
+    turn_dist = float(getattr(CS, "vehicleNaviTurnDistance", 0.0))
+    display_type = int(getattr(CS, "vehicleNaviTurnDisplayType", 0))
+    horizon_turn = int(getattr(CS, "vehicleNaviTurnSource", 0)) == 2
+    try:  # [{PATCH_MARKER}_V0506_MCAN_TBT]
+      with open("/dev/shm/ev9_mcan_tbt.json", "r", encoding="utf-8") as _mf:
+        _md = json.load(_mf)
+      _mti = int(_md.get("turn_info", -1))
+      _mdist = float(_md.get("turn_dist_m", 0.0))
+      if (_md.get("alive") is True and _md.get("ql_verified") is True
+          and _md.get("gate_active") is True and _md.get("sync_ok") is True
+          and 0.0 <= (time.monotonic() - float(_md.get("ts_mono", -999.0))) <= 1.5
+          and _mti > 0):
+        _use_mcan = (turn_info < 0)
+        if (not _use_mcan and _mti in (1, 2, 3, 4)
+            and 0.0 < _mdist <= 600.0
+            and (turn_dist <= 0.0 or turn_dist > (_mdist + 200.0))):
+          _use_mcan = True
+        if _use_mcan:
+          turn_info = _mti
+          turn_dist = _mdist
+          display_type = int(_md.get("display_type", 0))
+          horizon_turn = False
+    except Exception:
+      pass"""
+
+
+def apply_cserv_mcan(text: str) -> tuple[str, str]:
+    marker = f"[{PATCH_MARKER}_V0506_MCAN_TBT]"
+    if marker in text:
+        return text, "already"
+    if CSERV_MCAN_LEGACY_V05 in text:
+        return text.replace(CSERV_MCAN_LEGACY_V05, CSERV_MCAN_NEW, 1), "applied"
+    return replace_once(text, CSERV_MCAN_OLD, CSERV_MCAN_NEW, marker)
 
 def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
     return [
@@ -1439,7 +1474,7 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
         (
             repo / "openpilot/selfdrive/carrot/carrot_serv.py",
             [
-                ("mcan:carrot_serv_tbt", lambda t: replace_once(t, CSERV_MCAN_OLD, CSERV_MCAN_NEW, f"[{PATCH_MARKER}_V05_MCAN_TBT]")),
+                ("mcan:carrot_serv_tbt", apply_cserv_mcan),
             ],
         ),
     ]
@@ -1658,7 +1693,7 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "openpilot/selfdrive/carrot/carrot_serv.py",
-            lambda t: revert_replace(t, CSERV_MCAN_NEW, CSERV_MCAN_OLD)[0],
+            lambda t: revert_replace(revert_replace(t, CSERV_MCAN_NEW, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05, CSERV_MCAN_OLD)[0],
         ),
     ]
     for path, fn in reverts:

@@ -162,3 +162,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - **`0x41 → 9` 직진 방면 유지 매핑 추가 (`ev9_mcan_bridge.py`)**: 7차 주행 음성·영상 대조(`14:07:02~34`, `240m→0m`)로 확인된 12시/직진 방면 유지(`0x41`)를 `9`(직진 유지)로 등록했습니다(시계 방향 규칙: `0x41`=12시, `0x42`=1시, `0x43`=3시).
 - **미등록 신규 코드 안전 보류 유지**: `0x54`(지하차도 우측 원거리 예고, `1.8km→110m`), `0x2E`(지하차도 근접 분기, `gate=0`, `az=270°/90°`), `0x48`(`120→5m`)는 계속 `turn_info=-1`로 안전 차단합니다.
 - **IPC 진단 라벨 필드 추가 (제어 무영향)**: `/dev/shm/ev9_mcan_tbt.json`에 `icon_name` 및 `cam_type_name`을 추가해 `0x4E7` 확정/후보 코드(`0xB0`=`speed_bump`, `0x30`=`fixed_cam_countdown`, `0x40`=`accident_risk`, `0x50`=`zone_edge`, `0x60`=`school_or_signal_cam`, `0x90`=`cam_pass_10m_candidate`)를 가독성 있게 기록합니다.
+
+## v0.5.0.6 변경 사항 (P1 근접 M-CAN 우선 병합 — C-CAN 원거리 선점 버그 수정)
+
+- **근접 M-CAN 회전/분기 우선 병합 (`apply_patch.py` → `carrot_serv.py`)**: 기존 `if turn_info < 0:` 조건은 C-CAN이 1.9 km 앞 먼 회전을 띄우는 순간 M-CAN이 추적 중이던 300 m 근접 우분기(`xTI=4`)를 즉시 덮어쓰는 문제가 있었습니다(20:10 · 23:20 실도로 실증). 이제 `turn_info < 0`인 빈 구간뿐 아니라, M-CAN이 유효한 근접 회전/분기(`turn_info in (1, 2, 3, 4)` 및 `0 < turn_dist_m <= 600 m`)를 보고 있고 C-CAN 거리가 그보다 200 m 이상 멀 때(`turn_dist <= 0 or turn_dist > mcan_dist + 200 m`)는 근접한 M-CAN 안내를 우선 적용합니다.
+- **무중단 업그레이드/리버트 지원**: 기존 `v0.5.0.5` 패치가 적용된 `carrot_serv.py`에서 바로 업그레이드 및 `--revert` 원복이 모두 깔끔하게 동작합니다.

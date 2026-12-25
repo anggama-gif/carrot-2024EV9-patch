@@ -27,7 +27,7 @@ import termios
 import time
 import tty
 
-BRIDGE_VERSION = "v0.5.0.5"
+BRIDGE_VERSION = "v0.5.0.6"
 ALLOWED_USB_IDS = (("ad50", "60c4"),)
 REQUIRED_FW_SUBSTR = b"carrot-b1-slcan-2"
 IPC_PATH = Path("/dev/shm/ev9_mcan_tbt.json")
