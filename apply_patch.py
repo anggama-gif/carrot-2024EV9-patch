@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.5.0.7"
+PATCH_VERSION = "v0.5.0.8"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -769,6 +769,83 @@ ALERT_GAP_OLD = "      last_line_h -= 4"
 ALERT_GAP_NEW = f"      last_line_h += 6  # [{PATCH_MARKER}_V046_ALERT_GAP]"
 
 # ---------------------------------------------------------------------------
+# 10b. EV9 v0.5.0.8 UI Module G2: KovaPilot Takeover & Intervention Alert UI
+#      - alert_renderer.py:
+#          * Symmetric 20px horizontal margins (width - 2 * ALERT_MARGIN)
+#          * KovaPilot bold 1-line auto-fitting title (82/70/54 -> min 42pt for KO)
+#          * Always show secondary guidance text (alert_text2)
+#          * Offroad transition callback to clear stale alert fade state
+#      - augmented_road_view.py:
+#          * KovaPilot DM_ALERTS / UNCOLORED_ALERTS split so userPrompt & critical
+#            takeover alerts highlight the Kova steering wheel in orange.
+#      (Pure display/highlight tweak; zero change to alert triggers, timers, or audio.)
+# ---------------------------------------------------------------------------
+ALERT_KOVA_MARGIN_OLD = "ALERT_MARGIN = 18"
+ALERT_KOVA_MARGIN_NEW = f"ALERT_MARGIN = 20  # [{PATCH_MARKER}_V0508_ALERT_MARGIN] KovaPilot 20px alert margin"
+
+ALERT_KOVA_WIDTH_OLD = """    text_x = self._rect.x + ALERT_MARGIN
+    text_width = self._rect.width - ALERT_MARGIN"""
+ALERT_KOVA_WIDTH_NEW = f"""    text_x = self._rect.x + ALERT_MARGIN
+    text_width = self._rect.width - 2 * ALERT_MARGIN  # [{PATCH_MARKER}_V0508_ALERT_WIDTH] symmetric right margin"""
+
+ALERT_KOVA_OFFROAD_OLD = "    self._load_icons()"
+ALERT_KOVA_OFFROAD_NEW = f"""    self._load_icons()
+    if hasattr(ui_state, 'add_offroad_transition_callback'):  # [{PATCH_MARKER}_V0508_OFFROAD_RESET]
+      ui_state.add_offroad_transition_callback(self._ev9_offroad_transition)
+
+  def _ev9_offroad_transition(self) -> None:
+    self._prev_alert = None
+    self._alpha_filter.x = 0
+    self._alert_y_filter.x = self._rect.y - 50"""
+
+ALERT_KOVA_TITLE_OLD = """    can_draw_second_line = False
+    # TODO: there should be a common way to determine font size based on text length to maximize rect
+    if len(alert_text1) <= 12:
+      can_draw_second_line = True
+      font_size = 60 # 92 - 10
+    elif len(alert_text1) <= 16:
+      can_draw_second_line = True
+      font_size = 50 #70
+    else:
+      font_size = 40 #64 - 10
+
+    if icon_side is not None:
+      font_size -= 10"""
+
+ALERT_KOVA_TITLE_NEW = f"""    can_draw_second_line = True  # [{PATCH_MARKER}_V0508_KOVA_ALERT_FIT] KovaPilot bold 1-line auto-fit + always show text2
+    if len(alert_text1) <= 12:
+      font_size = 82
+    elif len(alert_text1) <= 16:
+      font_size = 70
+    else:
+      font_size = 54
+
+    if icon_side is not None:
+      font_size -= 10
+
+    if '\\n' not in alert_text1:
+      _ev9_font = gui_app.font(FontWeight.DISPLAY)
+      try:
+        from openpilot.system.ui.lib.text_measure import measure_text_cached as _ev9_mtc
+        while font_size > 42 and _ev9_mtc(_ev9_font, alert_text1, font_size, font_size * -0.02).x > alert_layout.text_rect.width:
+          font_size -= 2
+      except Exception:
+        while font_size > 42 and rl.measure_text_ex(_ev9_font, alert_text1, font_size, font_size * -0.02).x > alert_layout.text_rect.width:
+          font_size -= 2"""
+
+ARV_KOVA_ALERT_WHEEL_OLD = """    self._hud_renderer.set_wheel_critical_icon(alert_to_render is not None and not not_animating_out and
+                                               alert_to_render.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired)"""
+ARV_KOVA_ALERT_WHEEL_NEW = f"""    _ev9_showing = alert_to_render is not None and not not_animating_out  # [{PATCH_MARKER}_V0508_KOVA_ALERT_WHEEL]
+    _ev9_event = (alert_to_render.alert_type.split('/')[0] if alert_to_render.alert_type else '') if _ev9_showing else ''
+    _ev9_dm_alerts = ('driverDistracted2', 'driverDistracted3')
+    _ev9_uncolored = ('brakeHold', 'resumeRequired', 'laneChangeBlocked', 'driverUnresponsive1', 'driverUnresponsive2', 'driverUnresponsive3')
+    _ev9_warning = _ev9_showing and _ev9_event not in _ev9_uncolored and (
+      int(alert_to_render.status) != 0 or
+      alert_to_render.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired
+    )
+    self._hud_renderer.set_wheel_critical_icon(_ev9_warning and _ev9_event not in _ev9_dm_alerts)"""
+
+# ---------------------------------------------------------------------------
 # 11. EV9 v0.4.7 -> v0.4.8.1 UI Module H: Minimalist Full-Screen Comma-Four Layout
 #     - augmented_road_view.py: full-width road view (remove right 60px black side bar,
 #       stretch onroad_fade.png to full width), hide DM EYES?/DM FACE? icon overlay only
@@ -1458,6 +1535,10 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("alert:line_height", lambda t: replace_once(t, ALERT_LH_OLD, ALERT_LH_NEW, f"[{PATCH_MARKER}_V046_ALERT_LH]")),
                 ("alert:shorten_text1", lambda t: replace_once(t, ALERT_TEXT1_OLD, ALERT_TEXT1_NEW, f"[{PATCH_MARKER}_V046_ALERT_SHORT]")),
                 ("alert:line_gap", lambda t: replace_once(t, ALERT_GAP_OLD, ALERT_GAP_NEW, f"[{PATCH_MARKER}_V046_ALERT_GAP]")),
+                ("alert:kova_margin", lambda t: replace_once(t, ALERT_KOVA_MARGIN_OLD, ALERT_KOVA_MARGIN_NEW, f"[{PATCH_MARKER}_V0508_ALERT_MARGIN]")),
+                ("alert:kova_width", lambda t: replace_once(t, ALERT_KOVA_WIDTH_OLD, ALERT_KOVA_WIDTH_NEW, f"[{PATCH_MARKER}_V0508_ALERT_WIDTH]")),
+                ("alert:kova_offroad_reset", lambda t: replace_once(t, ALERT_KOVA_OFFROAD_OLD, ALERT_KOVA_OFFROAD_NEW, f"[{PATCH_MARKER}_V0508_OFFROAD_RESET]")),
+                ("alert:kova_title_fit", lambda t: replace_once(t, ALERT_KOVA_TITLE_OLD, ALERT_KOVA_TITLE_NEW, f"[{PATCH_MARKER}_V0508_KOVA_ALERT_FIT]")),
             ],
         ),
         (
@@ -1470,6 +1551,7 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("ui:clock_mouse", lambda t: replace_once(t, ARV_CLOCK_MOUSE_OLD, ARV_CLOCK_MOUSE_NEW, f"[{PATCH_MARKER}_V049_CLOCK_MOUSE]")),
                 ("ui:clock_render", lambda t: replace_once(t, ARV_CLOCK_RENDER_OLD, ARV_CLOCK_RENDER_NEW, f"[{PATCH_MARKER}_V049_CLOCK_RENDER]")),
                 ("ui:hide_vision_bsd", lambda t: replace_once(t, ARV_HIDE_VISION_BSD_OLD, ARV_HIDE_VISION_BSD_NEW, f"[{PATCH_MARKER}_V0507_HIDE_VISION_BSD]")),
+                ("ui:kova_alert_wheel", lambda t: replace_once(t, ARV_KOVA_ALERT_WHEEL_OLD, ARV_KOVA_ALERT_WHEEL_NEW, f"[{PATCH_MARKER}_V0508_KOVA_ALERT_WHEEL]")),
                 ("ui:clock_hide_obd", lambda t: replace_once(t, ARV_CLOCK_OBD_OLD, ARV_CLOCK_OBD_NEW, f"[{PATCH_MARKER}_V049_CLOCK_HIDE_OBD]")),
             ],
         ),
@@ -1636,6 +1718,7 @@ def revert_all(repo: Path) -> int:
                     s := revert_replace(s, new_s, old_s)[0]
                     for new_s, old_s in (
                         (ARV_CLOCK_OBD_NEW, ARV_CLOCK_OBD_OLD),
+                        (ARV_KOVA_ALERT_WHEEL_NEW, ARV_KOVA_ALERT_WHEEL_OLD),
                         (ARV_HIDE_VISION_BSD_NEW, ARV_HIDE_VISION_BSD_OLD),
                         (ARV_CLOCK_RENDER_NEW, ARV_CLOCK_RENDER_OLD),
                         (ARV_CLOCK_MOUSE_NEW, ARV_CLOCK_MOUSE_OLD),
@@ -1692,13 +1775,20 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "openpilot/selfdrive/ui/mici/onroad/alert_renderer.py",
-            lambda t: revert_replace(
-                revert_replace(
-                    revert_replace(t, ALERT_GAP_NEW, ALERT_GAP_OLD)[0],
-                    ALERT_TEXT1_NEW, ALERT_TEXT1_OLD,
-                )[0],
-                ALERT_LH_NEW, ALERT_LH_OLD,
-            )[0],
+            lambda t: (
+                lambda s: [
+                    s := revert_replace(s, new_s, old_s)[0]
+                    for new_s, old_s in (
+                        (ALERT_KOVA_TITLE_NEW, ALERT_KOVA_TITLE_OLD),
+                        (ALERT_KOVA_OFFROAD_NEW, ALERT_KOVA_OFFROAD_OLD),
+                        (ALERT_KOVA_WIDTH_NEW, ALERT_KOVA_WIDTH_OLD),
+                        (ALERT_KOVA_MARGIN_NEW, ALERT_KOVA_MARGIN_OLD),
+                        (ALERT_GAP_NEW, ALERT_GAP_OLD),
+                        (ALERT_TEXT1_NEW, ALERT_TEXT1_OLD),
+                        (ALERT_LH_NEW, ALERT_LH_OLD),
+                    )
+                ][-1]
+            )(t),
         ),
         (
             repo / "openpilot/selfdrive/ui/mici/onroad/traffic_light.py",

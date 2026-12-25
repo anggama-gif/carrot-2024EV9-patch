@@ -177,3 +177,13 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - **`augmented_road_view.py` 가장자리 BSD 막대/텍스트 및 VISION 카드 숨김** (`V0507_HIDE_VISION_BSD`):
   - 화면 좌/우 끝 세로 막대 + `BSD` 텍스트 및 `VISION` 상태 카드만 숨김 처리하며, 도로 위 3D BSD 배리어(`model_renderer.py`)와 차로변경 차단 경고(`alert_renderer.py`)는 그대로 유지합니다.
 - **무중단 업그레이드/리버트 지원**: `v0.5.0.6` 적용 상태 또는 순정 `carrot-wip` 모두에서 1회 적용 및 `--revert` 100% 원복을 지원합니다. (`ev9_mcan_bridge.py` 변경 없음)
+
+## v0.5.0.8 변경 사항 (코바파일럿 운전대 잡기·개입 경고 UI 이식)
+- **`alert_renderer.py` 코바파일럿 경고 레이아웃 이식** (`apply_patch.py`):
+  - 좌우 대칭 20px 여백(`ALERT_MARGIN = 20`, `width - 2 * ALERT_MARGIN`)으로 우측 잘림 제거.
+  - 코바파일럿 굵은 1줄 타이틀 자동 피팅(82/70/54pt 시작, 한글 가독성 하한 42pt까지 2pt씩 자동 축소) 적용 + 기존 한글 줄간격(`line_height=1.12`) 및 단축 문구 치환 유지.
+  - 보조 안내 문구(`alert_text2`)가 `can_draw_second_line` 제한 없이 항상 표시되도록 개선.
+  - 오프로드 전환 시 이전 주행 경고 잔상 제거(`add_offroad_transition_callback`).
+- **`augmented_road_view.py` 코바파일럿 핸들 주황 경고 연동** (`V0508_KOVA_ALERT_WHEEL`):
+  - `DM_ALERTS` / `UNCOLORED_ALERTS`를 분리하여, 운전자 개입 필요(`userPrompt`) 및 즉시 운전대 잡기(`critical`) 경고 전체에서 좌상단 코바 핸들 아이콘이 주황색으로 강조됩니다.
+  - 순수 표시/강조 패치로 경고 발동 조건·타이머·사운드는 100% 순정 유지됩니다. (`ev9_mcan_bridge.py` 변경 없음)
