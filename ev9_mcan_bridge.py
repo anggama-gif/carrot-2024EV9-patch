@@ -27,7 +27,7 @@ import termios
 import time
 import tty
 
-BRIDGE_VERSION = "v0.5.0.4"
+BRIDGE_VERSION = "v0.5.0.5"
 ALLOWED_USB_IDS = (("ad50", "60c4"),)
 REQUIRED_FW_SUBSTR = b"carrot-b1-slcan-2"
 IPC_PATH = Path("/dev/shm/ev9_mcan_tbt.json")
@@ -52,14 +52,47 @@ MAX_RX_BUFFER = 131072
 # 1=left, 2=right, 4=right fork, 8=destination, 9=straight continue (no ATC turn)
 ICON_TO_TURN_INFO = {
   0x46: 1,  # Left turn
-  0x43: 2,  # Right turn
-  0x42: 4,  # Right fork (verified 7.1 km run)
+  0x43: 2,  # Right turn (3 o'clock)
+  0x42: 4,  # Right fork (1 o'clock, verified Run 3/4/5/7)
   0x70: 8,  # Destination
-  0x71: 8,  # Destination (v2.2.2 verified)
-  0x72: 8,  # Destination (v2.2.2 verified)
+  0x71: 8,  # Destination (verified Run 7 underground ramp entrance)
+  0x72: 8,  # Destination (verified Run 4/6)
+  0x41: 9,  # 12 o'clock straight continue (verified Run 7)
   0x47: 9,  # Long-distance arterial guidance -> straight continue (blocks false left/fork)
 }
 INACTIVE_ICONS = frozenset((0x00, 0x02, 0x03, 0x08, 0x09))
+
+# Diagnostic-only labels (Run 4-7 verified; zero control impact)
+ICON_NAMES = {
+  0x00: "none",
+  0x02: "reroute_search",
+  0x03: "end",
+  0x08: "idle",
+  0x09: "transition",
+  0x2E: "underpass_branch_near",    # gate=0, az=270(left)/90(right)
+  0x41: "straight_12h",             # Run 7 verified
+  0x42: "right_fork_1h",            # Run 3/4/5/7 verified
+  0x43: "right_turn_3h",            # Run 2-7 verified
+  0x46: "left_turn",                # Run 2-7 verified
+  0x47: "arterial_straight",        # Run 3/4 verified
+  0x48: "unmapped_0x48",            # Run 5 observed (120->5m)
+  0x54: "underpass_right_preview",  # Run 5 verified (1.8km->110m -> 0x2E)
+  0x70: "destination",
+  0x71: "destination",              # Run 7 verified (20m)
+  0x72: "destination",              # Run 4/6 verified (90->20m)
+}
+
+CAM_TYPE_NAMES = {
+  0x00: "none",
+  0x10: "fixed_cam",                # 600/400m -> 10~20m
+  0x20: "mobile_cam",               # 65535 fixed
+  0x30: "fixed_cam_countdown",      # Run 4(80)/6(60)/7(30->0x60)
+  0x40: "accident_risk",            # Run 6 verified (65535 fixed)
+  0x50: "zone_edge",                # Run 4/6/7 school/speed zone transition
+  0x60: "school_or_signal_cam",     # Run 4/6/7 lim=30
+  0x90: "cam_pass_10m_candidate",   # Run 7 observed (0x10->0x90->0x00)
+  0xB0: "speed_bump",               # Run 4 verified 10/10 (65535 fixed)
+}
 
 
 def dist_to_meters(dist_raw: int, scale: int, dec: int) -> float | None:
@@ -345,6 +378,7 @@ class MCanDecoder:
       "turn_dist_m": turn_dist_m,
       "display_type": display_type,
       "raw_icon": f"0x{self.icon:02X}",
+      "icon_name": ICON_NAMES.get(self.icon, "unknown"),
       "azimuth_deg": self.azimuth_deg,
       "raw_4cc_scale": self.tbt_4cc_scale,
       "raw_4cc_dist_m": self.tbt_4cc_dist_m,
@@ -352,6 +386,7 @@ class MCanDecoder:
       "raw_63e_dist_m": self.tbt_63e_dist_m,
       "spd_limit": self.spd_limit if (now - self.spd_ts) <= FRAME_STALE_S else 0,
       "cam_type": f"0x{self.cam_type:02X}" if (now - self.spd_ts) <= FRAME_STALE_S else "0x00",
+      "cam_type_name": CAM_TYPE_NAMES.get(self.cam_type, "unknown") if (now - self.spd_ts) <= FRAME_STALE_S else "none",
       "cam_dist_m": self.cam_dist_m if (now - self.cam_dist_ts) <= FRAME_STALE_S else None,
       "dest_dist_m": self.dest_dist_m if (now - self.dest_ts) <= FRAME_STALE_S else None,
       "eta_h": self.eta_h if (now - self.dest_ts) <= FRAME_STALE_S else 0,
@@ -580,6 +615,7 @@ def build_ipc_payload(
     "turn_dist_m": 0.0,
     "display_type": 0,
     "raw_icon": "0x00",
+    "icon_name": "none",
     "azimuth_deg": 0.0,
     "raw_4cc_scale": 15,
     "raw_4cc_dist_m": None,
@@ -587,6 +623,7 @@ def build_ipc_payload(
     "raw_63e_dist_m": None,
     "spd_limit": 0,
     "cam_type": "0x00",
+    "cam_type_name": "none",
     "cam_dist_m": None,
     "dest_dist_m": None,
     "eta_h": 0,

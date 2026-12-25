@@ -156,3 +156,9 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
   - `0x4CC=0x02`(0m 재탐색) 또는 비활성 아이콘·`b[1..2] != 0000` 수신 즉시 기존 `0x63E` 캐시 무효화.
   - `0x642` `ON→OFF` 시 구 `0x4CC`/`0x63E` 즉시 삭제, `OFF→ON` 시 `gate_on_ts`를 기록해 **새 `0x63E`가 `gate_on_ts` 이후 도착해 `sync_ok`를 통과하기 전까지 출력 보류**.
 - **오프라인 리플레이 검증 스크립트 (`replay_run4_v0504.py`)**: 4차 44분 실주행 Raw 로그(`mcan_run4_20261224_172623.log`)로 재탐색 3건·`0x42` 우분기·`0x47` 방면 진행·콜드부팅 및 `0x72→0x03→0x08` 종료 4개 구간을 자동 검증합니다.
+
+## v0.5.0.5 변경 사항 (4~7차 실차 검증 결과 및 진단 라벨 반영)
+
+- **`0x41 → 9` 직진 방면 유지 매핑 추가 (`ev9_mcan_bridge.py`)**: 7차 주행 음성·영상 대조(`14:07:02~34`, `240m→0m`)로 확인된 12시/직진 방면 유지(`0x41`)를 `9`(직진 유지)로 등록했습니다(시계 방향 규칙: `0x41`=12시, `0x42`=1시, `0x43`=3시).
+- **미등록 신규 코드 안전 보류 유지**: `0x54`(지하차도 우측 원거리 예고, `1.8km→110m`), `0x2E`(지하차도 근접 분기, `gate=0`, `az=270°/90°`), `0x48`(`120→5m`)는 계속 `turn_info=-1`로 안전 차단합니다.
+- **IPC 진단 라벨 필드 추가 (제어 무영향)**: `/dev/shm/ev9_mcan_tbt.json`에 `icon_name` 및 `cam_type_name`을 추가해 `0x4E7` 확정/후보 코드(`0xB0`=`speed_bump`, `0x30`=`fixed_cam_countdown`, `0x40`=`accident_risk`, `0x50`=`zone_edge`, `0x60`=`school_or_signal_cam`, `0x90`=`cam_pass_10m_candidate`)를 가독성 있게 기록합니다.
