@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.5.0.6"
+PATCH_VERSION = "v0.5.0.7"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -714,6 +714,33 @@ HUD_MODE_TEXT_NEW = f"    pass  # [{PATCH_MARKER}_V044_HIDE_MODE_TEXT] driving m
 # ---------------------------------------------------------------------------
 HUD_DECEL_BADGE_OLD = "      if ov.active and not ov_is_curve:"
 HUD_DECEL_BADGE_NEW = f"      if False:  # [{PATCH_MARKER}_V045_HIDE_DECEL_BADGE] eco/bump decel badge removed"
+
+# ---------------------------------------------------------------------------
+# 9b. EV9 v0.5.0.7 UI Module F2: KovaPilot-Aligned Minimal Onroad Cleanup
+#     Removes 5 non-Kova overlays while keeping core safety/navigation UI intact:
+#       1) vturn (orange) / curve & ramp (lavender) slot below traffic light
+#       2) center 96pt green set_speed change fly-in animation
+#       3) center-right FORK / MERGE junction badge
+#       4) top-center 2-line ATC/blinker indicator box
+#       5) screen-edge vertical BSD bars + "BSD" text & VISION card (3D BSD barrier & AlertRenderer kept)
+# ---------------------------------------------------------------------------
+HUD_CURVE_BADGE_OLD = "      if curve_slot is not None:"
+HUD_CURVE_BADGE_NEW = f"      if False:  # [{PATCH_MARKER}_V0507_HIDE_CURVE_BADGE] vturn/curve/ramp badge removed"
+
+HUD_SPEED_ANIM_OLD = "    self._draw_cruise_speed_animation(rect)"
+HUD_SPEED_ANIM_NEW = f"    pass  # [{PATCH_MARKER}_V0507_HIDE_SPEED_ANIM] center 96pt set_speed animation removed"
+
+HUD_JUNCTION_BADGE_OLD = "      if junction_badge:"
+HUD_JUNCTION_BADGE_NEW = f"      if False:  # [{PATCH_MARKER}_V0507_HIDE_JUNCTION_BADGE] FORK/MERGE junction badge removed"
+
+HUD_INDICATOR_BADGE_OLD = """    from openpilot.common.indicator_display import draw as draw_indicator
+    badge_width = min(500, rect.width * .62)
+    draw_indicator(rect.x + (rect.width-badge_width)/2, rect.y+rect.height*.16,
+                   badge_width, self._font_display, 26 if rect.width > 1200 else 19)"""
+HUD_INDICATOR_BADGE_NEW = f"    pass  # [{PATCH_MARKER}_V0507_HIDE_INDICATOR_BADGE] top-center ATC/blinker 2-line badge removed"
+
+ARV_HIDE_VISION_BSD_OLD = "      self._vision_renderer.render(self._content_rect)"
+ARV_HIDE_VISION_BSD_NEW = f"      pass  # [{PATCH_MARKER}_V0507_HIDE_VISION_BSD] edge BSD bars/text & VISION card hidden (3D BSD barrier & AlertRenderer preserved)"
 
 # ---------------------------------------------------------------------------
 # 10. EV9 v0.4.6 UI Module G: Fix Alert 2-Line Overlap + Shorten Long Titles
@@ -1416,6 +1443,10 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("hud:hide_gear_box", lambda t: replace_once(t, HUD_GEAR_BOX_OLD, HUD_GEAR_BOX_NEW, f"[{PATCH_MARKER}_V043_HIDE_GEAR_BOX]")),
                 ("hud:hide_mode_text", lambda t: replace_once(t, HUD_MODE_TEXT_OLD, HUD_MODE_TEXT_NEW, f"[{PATCH_MARKER}_V044_HIDE_MODE_TEXT]")),
                 ("hud:hide_decel_badge", lambda t: replace_once(t, HUD_DECEL_BADGE_OLD, HUD_DECEL_BADGE_NEW, f"[{PATCH_MARKER}_V045_HIDE_DECEL_BADGE]")),
+                ("hud:hide_curve_badge", lambda t: replace_once(t, HUD_CURVE_BADGE_OLD, HUD_CURVE_BADGE_NEW, f"[{PATCH_MARKER}_V0507_HIDE_CURVE_BADGE]")),
+                ("hud:hide_speed_anim", lambda t: replace_once(t, HUD_SPEED_ANIM_OLD, HUD_SPEED_ANIM_NEW, f"[{PATCH_MARKER}_V0507_HIDE_SPEED_ANIM]")),
+                ("hud:hide_junction_badge", lambda t: replace_once(t, HUD_JUNCTION_BADGE_OLD, HUD_JUNCTION_BADGE_NEW, f"[{PATCH_MARKER}_V0507_HIDE_JUNCTION_BADGE]")),
+                ("hud:hide_indicator_badge", lambda t: replace_once(t, HUD_INDICATOR_BADGE_OLD, HUD_INDICATOR_BADGE_NEW, f"[{PATCH_MARKER}_V0507_HIDE_INDICATOR_BADGE]")),
                 ("hud:hide_cur_speed", lambda t: replace_once(t, HUD_CUR_SPEED_OLD, HUD_CUR_SPEED_NEW, f"[{PATCH_MARKER}_V047_HIDE_CUR_SPEED]")),
                 ("hud:hide_set_speed", lambda t: replace_once(t, HUD_SET_SPEED_OLD, HUD_SET_SPEED_NEW, f"[{PATCH_MARKER}_V047_HIDE_SET_SPEED]")),
                 ("hud:navi_icon_br", lambda t: replace_once(t, HUD_NAVI_POS_COLOR_OLD, HUD_NAVI_POS_COLOR_NEW, f"[{PATCH_MARKER}_V0491_NAVI_ICON]")),
@@ -1438,6 +1469,7 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("ui:clock_init", lambda t: insert_after(t, ARV_CLOCK_INIT_ANCHOR, ARV_CLOCK_INIT_ADD, f"[{PATCH_MARKER}_V049_CLOCK_INIT]")),
                 ("ui:clock_mouse", lambda t: replace_once(t, ARV_CLOCK_MOUSE_OLD, ARV_CLOCK_MOUSE_NEW, f"[{PATCH_MARKER}_V049_CLOCK_MOUSE]")),
                 ("ui:clock_render", lambda t: replace_once(t, ARV_CLOCK_RENDER_OLD, ARV_CLOCK_RENDER_NEW, f"[{PATCH_MARKER}_V049_CLOCK_RENDER]")),
+                ("ui:hide_vision_bsd", lambda t: replace_once(t, ARV_HIDE_VISION_BSD_OLD, ARV_HIDE_VISION_BSD_NEW, f"[{PATCH_MARKER}_V0507_HIDE_VISION_BSD]")),
                 ("ui:clock_hide_obd", lambda t: replace_once(t, ARV_CLOCK_OBD_OLD, ARV_CLOCK_OBD_NEW, f"[{PATCH_MARKER}_V049_CLOCK_HIDE_OBD]")),
             ],
         ),
@@ -1604,6 +1636,7 @@ def revert_all(repo: Path) -> int:
                     s := revert_replace(s, new_s, old_s)[0]
                     for new_s, old_s in (
                         (ARV_CLOCK_OBD_NEW, ARV_CLOCK_OBD_OLD),
+                        (ARV_HIDE_VISION_BSD_NEW, ARV_HIDE_VISION_BSD_OLD),
                         (ARV_CLOCK_RENDER_NEW, ARV_CLOCK_RENDER_OLD),
                         (ARV_CLOCK_MOUSE_NEW, ARV_CLOCK_MOUSE_OLD),
                         (ARV_CLOCK_MOUSE_V049_NEW, ARV_CLOCK_MOUSE_OLD),
@@ -1645,6 +1678,10 @@ def revert_all(repo: Path) -> int:
                         (HUD_GEAR_BOX_NEW, HUD_GEAR_BOX_OLD),
                         (HUD_MODE_TEXT_NEW, HUD_MODE_TEXT_OLD),
                         (HUD_DECEL_BADGE_NEW, HUD_DECEL_BADGE_OLD),
+                        (HUD_CURVE_BADGE_NEW, HUD_CURVE_BADGE_OLD),
+                        (HUD_SPEED_ANIM_NEW, HUD_SPEED_ANIM_OLD),
+                        (HUD_JUNCTION_BADGE_NEW, HUD_JUNCTION_BADGE_OLD),
+                        (HUD_INDICATOR_BADGE_NEW, HUD_INDICATOR_BADGE_OLD),
                         (HUD_NAVI_POS_COLOR_NEW, HUD_NAVI_POS_COLOR_OLD),
                         (HUD_NAVI_V0482_NEW, HUD_NAVI_POS_COLOR_OLD),
                         (HUD_NAVI_V0481_NEW, HUD_NAVI_POS_COLOR_OLD),

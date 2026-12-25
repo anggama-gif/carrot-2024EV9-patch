@@ -167,3 +167,13 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 
 - **근접 M-CAN 회전/분기 우선 병합 (`apply_patch.py` → `carrot_serv.py`)**: 기존 `if turn_info < 0:` 조건은 C-CAN이 1.9 km 앞 먼 회전을 띄우는 순간 M-CAN이 추적 중이던 300 m 근접 우분기(`xTI=4`)를 즉시 덮어쓰는 문제가 있었습니다(20:10 · 23:20 실도로 실증). 이제 `turn_info < 0`인 빈 구간뿐 아니라, M-CAN이 유효한 근접 회전/분기(`turn_info in (1, 2, 3, 4)` 및 `0 < turn_dist_m <= 600 m`)를 보고 있고 C-CAN 거리가 그보다 200 m 이상 멀 때(`turn_dist <= 0 or turn_dist > mcan_dist + 200 m`)는 근접한 M-CAN 안내를 우선 적용합니다.
 - **무중단 업그레이드/리버트 지원**: 기존 `v0.5.0.5` 패치가 적용된 `carrot_serv.py`에서 바로 업그레이드 및 `--revert` 원복이 모두 깔끔하게 동작합니다.
+
+## v0.5.0.7 변경 사항 (코바파일럿 기준 콤마 4 미니멀 UI 5건 정리)
+- **`hud_renderer.py` 비-코바 노이즈 4건 숨김** (`apply_patch.py`):
+  1. 신호등 아래 `vturn`(주황) / `curve`·`ramp`(보라) 감속 표시 제거 (`V0507_HIDE_CURVE_BADGE`).
+  2. 인게이지 중 설정속도 변경 시 화면 중앙(`50%, 45%`)에서 날아가는 96pt 초록색 속도 팝업 애니메이션 제거 (`V0507_HIDE_SPEED_ANIM`).
+  3. 화면 중앙 우측 보라색 `FORK` / `MERGE` 분기·합류 배지 제거 (`V0507_HIDE_JUNCTION_BADGE`).
+  4. 상단 중앙 반투명 2줄 자동 깜빡이/ATC 배지(`indicator_display.draw`) 제거 (`V0507_HIDE_INDICATOR_BADGE`).
+- **`augmented_road_view.py` 가장자리 BSD 막대/텍스트 및 VISION 카드 숨김** (`V0507_HIDE_VISION_BSD`):
+  - 화면 좌/우 끝 세로 막대 + `BSD` 텍스트 및 `VISION` 상태 카드만 숨김 처리하며, 도로 위 3D BSD 배리어(`model_renderer.py`)와 차로변경 차단 경고(`alert_renderer.py`)는 그대로 유지합니다.
+- **무중단 업그레이드/리버트 지원**: `v0.5.0.6` 적용 상태 또는 순정 `carrot-wip` 모두에서 1회 적용 및 `--revert` 100% 원복을 지원합니다. (`ev9_mcan_bridge.py` 변경 없음)
