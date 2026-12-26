@@ -187,3 +187,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - **`augmented_road_view.py` 코바파일럿 핸들 주황 경고 연동** (`V0508_KOVA_ALERT_WHEEL`):
   - `DM_ALERTS` / `UNCOLORED_ALERTS`를 분리하여, 운전자 개입 필요(`userPrompt`) 및 즉시 운전대 잡기(`critical`) 경고 전체에서 좌상단 코바 핸들 아이콘이 주황색으로 강조됩니다.
   - 순수 표시/강조 패치로 경고 발동 조건·타이머·사운드는 100% 순정 유지됩니다. (`ev9_mcan_bridge.py` 변경 없음)
+
+## v0.5.0.9 변경 사항 (주행별 M-CAN 원본 코드 경량 순환 로깅)
+- **`ev9_mcan_bridge.py` 주행별 이벤트 로거(`MCanEventLogger`) 추가**:
+  - CANable2 `QL` Listen-Only 세션이 열릴 때(시동 ON)마다 `/data/ev9_mcan_logs/YYYYMMDD_HHMMSS.jsonl` (한국 시각 기준) 파일 1개를 자동 생성하고, 세션 종료 시(시동 OFF) 닫습니다.
+  - 매 프레임 덤프가 아닌 **코드·상태 변화 시점(`icon` / `cam` / `gate` / `state`) + 활성 중 5초 heartbeat**만 기록해 초경량으로 유지합니다.
+  - 등록·미등록 구분 없이 `0x4CC` 원본 hex(`icon`), 거리(`dist_m`, `raw_4cc_dist_m`, `raw_63e_dist_m`), `0x642` 활성 게이트, `0x63E` 방위각, `0x4E7` 경고 원본 hex(`cam`), 제한속도(`lim`), 단속거리를 모두 한국 시각(`kst`)·UTC(`ts`)와 함께 보존합니다.
+  - **디스크 안전 상한**: 최대 **50개 파일 / 총 10 MiB / 단일 파일 2 MiB** 상한으로 오래된 파일부터 자동 정리되며, 모든 I/O는 예외 격리(`try/except`)되어 주행·브리지 통신에 0% 영향입니다.

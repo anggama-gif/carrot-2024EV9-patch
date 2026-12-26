@@ -15,6 +15,7 @@ Safety invariants (Fail-Closed Hardware Listen-Only):
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone, timedelta
 import fcntl
 import json
 import os
@@ -27,7 +28,7 @@ import termios
 import time
 import tty
 
-BRIDGE_VERSION = "v0.5.0.6"
+BRIDGE_VERSION = "v0.5.0.9"
 ALLOWED_USB_IDS = (("ad50", "60c4"),)
 REQUIRED_FW_SUBSTR = b"carrot-b1-slcan-2"
 IPC_PATH = Path("/dev/shm/ev9_mcan_tbt.json")
@@ -411,6 +412,219 @@ def atomic_write_ipc(payload: dict, path: Path = IPC_PATH) -> None:
   os.replace(tmp, path)
 
 
+KST_TZ = timezone(timedelta(hours=9))
+EVENT_LOG_DIR = Path("/data/ev9_mcan_logs")
+EVENT_LOG_MAX_FILES = 50
+EVENT_LOG_MAX_TOTAL_BYTES = 10 * 1024 * 1024   # 10 MiB total cap across all drive logs
+EVENT_LOG_MAX_SINGLE_BYTES = 2 * 1024 * 1024   # 2 MiB hard cap per single drive file
+EVENT_LOG_HEARTBEAT_S = 5.0
+
+
+class MCanEventLogger:
+  """Lightweight per-drive JSONL logger for raw 0x4CC / 0x4E7 M-CAN events.
+
+  - Creates one file per CANable2 Listen-Only session:
+      /data/ev9_mcan_logs/YYYYMMDD_HHMMSS.jsonl (KST)
+  - Logs only on state/code change (+ 5s active heartbeat while guidance/warning active).
+  - Strictly fail-safe: all I/O wrapped in try/except; never affects CAN bridge operation.
+  - Automatically prunes oldest files to enforce max 50 files and 10 MiB total cap.
+  """
+
+  def __init__(
+    self,
+    log_dir: Path = EVENT_LOG_DIR,
+    max_files: int = EVENT_LOG_MAX_FILES,
+    max_total_bytes: int = EVENT_LOG_MAX_TOTAL_BYTES,
+    max_single_bytes: int = EVENT_LOG_MAX_SINGLE_BYTES,
+    heartbeat_s: float = EVENT_LOG_HEARTBEAT_S,
+  ) -> None:
+    self.log_dir = Path(log_dir)
+    self.max_files = max_files
+    self.max_total_bytes = max_total_bytes
+    self.max_single_bytes = max_single_bytes
+    self.heartbeat_s = heartbeat_s
+    self.path: Path | None = None
+    self._fh = None
+    self._bytes_written = 0
+    self._last_sig: tuple | None = None
+    self._last_hb_mono = 0.0
+    self._capped = False
+
+  @staticmethod
+  def _kst_str(ts_wall: float) -> str:
+    return datetime.fromtimestamp(ts_wall, tz=KST_TZ).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+
+  def _prune(self) -> None:
+    try:
+      if not self.log_dir.exists():
+        return
+      files = sorted(
+        (f for f in self.log_dir.glob("*.jsonl") if f.is_file()),
+        key=lambda f: f.stat().st_mtime,
+      )
+      while len(files) >= self.max_files and files:
+        victim = files.pop(0)
+        try:
+          victim.unlink(missing_ok=True)
+        except OSError:
+          pass
+      total = 0
+      sizes: list[tuple[Path, int]] = []
+      for f in files:
+        try:
+          sz = f.stat().st_size
+          sizes.append((f, sz))
+          total += sz
+        except OSError:
+          pass
+      while total > self.max_total_bytes and sizes:
+        victim, sz = sizes.pop(0)
+        try:
+          victim.unlink(missing_ok=True)
+          total -= sz
+        except OSError:
+          break
+    except Exception:
+      pass
+
+  def _write_line(self, obj: dict) -> None:
+    if self._fh is None or self._capped:
+      return
+    try:
+      line = json.dumps(obj, separators=(",", ":"), ensure_ascii=False) + "\n"
+      raw = line.encode("utf-8")
+      if (self._bytes_written + len(raw)) > self.max_single_bytes:
+        self._capped = True
+        return
+      self._fh.write(raw)
+      self._fh.flush()
+      self._bytes_written += len(raw)
+    except Exception:
+      pass
+
+  def start(self, *, port: str, firmware: str, q_raw: str, ts_wall: float | None = None) -> Path | None:
+    self.close()
+    try:
+      now_wall = time.time() if ts_wall is None else ts_wall
+      self.log_dir.mkdir(parents=True, exist_ok=True)
+      self._prune()
+      stamp = datetime.fromtimestamp(now_wall, tz=KST_TZ).strftime("%Y%m%d_%H%M%S")
+      cand = self.log_dir / f"{stamp}.jsonl"
+      suffix = 1
+      while cand.exists() and suffix < 100:
+        cand = self.log_dir / f"{stamp}_{suffix:02d}.jsonl"
+        suffix += 1
+      self._fh = open(cand, "ab")
+      self.path = cand
+      self._bytes_written = 0
+      self._last_sig = None
+      self._last_hb_mono = time.monotonic()
+      self._capped = False
+      self._write_line({
+        "kst": self._kst_str(now_wall),
+        "ts": round(now_wall, 3),
+        "evt": "open",
+        "ver": BRIDGE_VERSION,
+        "port": port,
+        "fw": firmware,
+        "q": q_raw,
+      })
+      return self.path
+    except Exception:
+      self._fh = None
+      self.path = None
+      return None
+
+  def record(self, payload: dict, now_mono: float | None = None) -> bool:
+    if self._fh is None or self._capped:
+      return False
+    try:
+      mono = time.monotonic() if now_mono is None else now_mono
+      raw_icon = str(payload.get("raw_icon", "0x00"))
+      ti = int(payload.get("turn_info", -1))
+      gate = bool(payload.get("gate_active", False))
+      sync = bool(payload.get("sync_ok", False))
+      disp = int(payload.get("display_type", 0))
+      az = round(float(payload.get("azimuth_deg", 0.0)), 1)
+      cam = str(payload.get("cam_type", "0x00"))
+      lim = int(payload.get("spd_limit", 0))
+      paused = bool(payload.get("paused", False))
+
+      sig = (raw_icon, ti, gate, sync, disp, az, cam, lim, paused)
+      evt = ""
+      if self._last_sig is None:
+        evt = "init"
+      elif sig != self._last_sig:
+        if sig[0] != self._last_sig[0] or sig[1] != self._last_sig[1]:
+          evt = "icon"
+        elif sig[6] != self._last_sig[6] or sig[7] != self._last_sig[7]:
+          evt = "cam"
+        elif sig[2] != self._last_sig[2] or sig[3] != self._last_sig[3]:
+          evt = "gate"
+        else:
+          evt = "state"
+      else:
+        active = gate or raw_icon != "0x00" or cam != "0x00"
+        if active and (mono - self._last_hb_mono) >= self.heartbeat_s:
+          evt = "hb"
+
+      if not evt:
+        return False
+
+      ts_wall = float(payload.get("ts_wall", time.time()))
+      self._write_line({
+        "kst": self._kst_str(ts_wall),
+        "ts": round(ts_wall, 3),
+        "evt": evt,
+        "icon": raw_icon,
+        "icon_name": payload.get("icon_name", "none"),
+        "ti": ti,
+        "dist_m": payload.get("turn_dist_m", 0.0),
+        "raw_4cc_dist_m": payload.get("raw_4cc_dist_m"),
+        "raw_63e_dist_m": payload.get("raw_63e_dist_m"),
+        "gate": 1 if gate else 0,
+        "sync": 1 if sync else 0,
+        "disp": disp,
+        "az": az,
+        "cam": cam,
+        "cam_name": payload.get("cam_type_name", "none"),
+        "lim": lim,
+        "cam_dist": payload.get("cam_dist_m"),
+      })
+      self._last_sig = sig
+      self._last_hb_mono = mono
+      return True
+    except Exception:
+      return False
+
+  def close(self, *, qc: dict | None = None, decoder: MCanDecoder | None = None) -> None:
+    if self._fh is None:
+      return
+    try:
+      now_wall = time.time()
+      self._write_line({
+        "kst": self._kst_str(now_wall),
+        "ts": round(now_wall, 3),
+        "evt": "close",
+        "qc": bool(qc["is_closed"]) if qc else False,
+        "q": qc["raw"] if qc else "",
+        "tec": qc["tec"] if qc else 0,
+        "rec": qc["rec"] if qc else 0,
+        "rp": qc["rp"] if qc else 0,
+        "cel": qc["cel"] if qc else 0,
+        "frames": decoder.total_frames if decoder is not None else 0,
+        "raw_frames": decoder.raw_total_frames if decoder is not None else 0,
+      })
+    except Exception:
+      pass
+    finally:
+      try:
+        self._fh.close()
+      except Exception:
+        pass
+      self._fh = None
+
+
 class FailClosedSlcanSession:
   """Fail-Closed Listen-Only SLCAN session for carrot-b1-slcan-2 (ZERO TX)."""
 
@@ -711,13 +925,20 @@ def run_bridge(port_override: str | None = None, once_seconds: float | None = No
     port, usb_id, usb_serial = found
     session = FailClosedSlcanSession(port, usb_id, usb_serial)
     decoder = MCanDecoder()
+    event_logger = MCanEventLogger()
 
     try:
       session.open_listen_only()
       last_err_log = ""
+      log_path = event_logger.start(
+        port=port,
+        firmware=session.firmware,
+        q_raw=session.last_q["raw"] if session.last_q else "",
+      )
       print(
         f"[ev9_mcan_bridge] OPEN PASS port={port} usb={usb_id} fw={session.firmware} "
-        f"q={session.last_q['raw'] if session.last_q else ''}",
+        f"q={session.last_q['raw'] if session.last_q else ''} "
+        f"log={log_path if log_path else 'disabled'}",
         flush=True,
       )
       last_pub = 0.0
@@ -739,17 +960,17 @@ def run_bridge(port_override: str | None = None, once_seconds: float | None = No
           last_hc = now
 
         if (now - last_pub) >= PUBLISH_INTERVAL_S:
-          atomic_write_ipc(
-            build_ipc_payload(
-              alive=True,
-              ql_verified=session.ql_verified,
-              port=port,
-              usb_id=usb_id,
-              firmware=session.firmware,
-              last_q=session.last_q,
-              decoder=decoder,
-            )
+          payload = build_ipc_payload(
+            alive=True,
+            ql_verified=session.ql_verified,
+            port=port,
+            usb_id=usb_id,
+            firmware=session.firmware,
+            last_q=session.last_q,
+            decoder=decoder,
           )
+          atomic_write_ipc(payload)
+          event_logger.record(payload, now_mono=now)
           last_pub = now
 
     except PermissionError as exc:
@@ -768,6 +989,7 @@ def run_bridge(port_override: str | None = None, once_seconds: float | None = No
       time.sleep(2.0)
     finally:
       qc = session.close()
+      event_logger.close(qc=qc, decoder=decoder)
       if qc is not None:
         print(
           f"[ev9_mcan_bridge] CLOSED port={port} q={qc['raw']} (QC={qc['is_closed']})",
