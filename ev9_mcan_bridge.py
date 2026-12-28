@@ -28,7 +28,7 @@ import termios
 import time
 import tty
 
-BRIDGE_VERSION = "v0.5.0.9"
+BRIDGE_VERSION = "v0.5.0.10"
 ALLOWED_USB_IDS = (("ad50", "60c4"),)
 REQUIRED_FW_SUBSTR = b"carrot-b1-slcan-2"
 IPC_PATH = Path("/dev/shm/ev9_mcan_tbt.json")
@@ -55,6 +55,7 @@ ICON_TO_TURN_INFO = {
   0x46: 1,  # Left turn
   0x43: 2,  # Right turn (3 o'clock)
   0x42: 4,  # Right fork (1 o'clock, verified Run 3/4/5/7)
+  0x11: 4,  # Highway right IC exit ramp (v0.5.0.10: strict gate-exempt guard: az=90.0, sync=1, <=1500m)
   0x70: 8,  # Destination
   0x71: 8,  # Destination (verified Run 7 underground ramp entrance)
   0x72: 8,  # Destination (verified Run 4/6)
@@ -62,25 +63,38 @@ ICON_TO_TURN_INFO = {
   0x47: 9,  # Long-distance arterial guidance -> straight continue (blocks false left/fork)
 }
 INACTIVE_ICONS = frozenset((0x00, 0x02, 0x03, 0x08, 0x09))
+# Strict Fail-Closed gate-exempt icons (round-trip highway IC exit verified: Jeong-an & Nampungse)
+GATE_EXEMPT_HIGHWAY_EXIT_ICONS = frozenset((0x11,))
+HIGHWAY_EXIT_MAX_DIST_M = 1500.0
 
-# Diagnostic-only labels (Run 4-7 verified; zero control impact)
+# Diagnostic-only labels (Run 4-7 + 2026-12-28 round-trip verified; zero control impact)
 ICON_NAMES = {
   0x00: "none",
   0x02: "reroute_search",
   0x03: "end",
   0x08: "idle",
   0x09: "transition",
-  0x2E: "underpass_branch_near",    # gate=0, az=270(left)/90(right)
+  0x0D: "ramp_merge_near",          # Post-toll / IC merge ramp (az=0/22.5, sync=0)
+  0x11: "highway_ic_exit_right",    # Highway right IC exit ramp (az=90.0, gate=0, sync=1, 1.2km->10m)
+  0x2C: "overpass_branch_near",     # Overpass near branch (az=270 left/entry, 90 right side)
+  0x2E: "underpass_branch_near",    # Underpass near branch (gate=0, az=270 left/entry, 90 right side)
+  0x30: "tollgate",                 # Highway entry/exit tollgate (gate=1, sync=1)
   0x41: "straight_12h",             # Run 7 verified
   0x42: "right_fork_1h",            # Run 3/4/5/7 verified
   0x43: "right_turn_3h",            # Run 2-7 verified
   0x46: "left_turn",                # Run 2-7 verified
   0x47: "arterial_straight",        # Run 3/4 verified
   0x48: "unmapped_0x48",            # Run 5 observed (120->5m)
-  0x54: "underpass_right_preview",  # Run 5 verified (1.8km->110m -> 0x2E)
+  0x51: "overpass_right_preview",   # Overpass right side preview (800->400m -> 0x2C az=90)
+  0x54: "underpass_right_preview",  # Underpass right side preview (1.8km->110m -> 0x2E az=90)
+  0x58: "overpass_left_preview",    # Overpass left/entry preview (-> 0x2C az=270)
+  0x5B: "underpass_left_preview",   # Underpass left/entry preview (-> 0x2E az=270)
   0x70: "destination",
   0x71: "destination",              # Run 7 verified (20m)
   0x72: "destination",              # Run 4/6 verified (90->20m)
+  0xA1: "highway_entry_fork",       # Highway entry branch (gate=1 -> 0x30)
+  0xA4: "highway_exit_preview",     # Highway mainline long exit preview (14.4km->1.2km -> 0x11)
+  0xB2: "tollgate_long_preview",    # Highway/arterial long tollgate preview (15.2km->1.1km -> 0x30)
 }
 
 CAM_TYPE_NAMES = {
@@ -361,9 +375,19 @@ class MCanDecoder:
       now = time.monotonic()
     gate_fresh = (now - self.gate_ts) <= FRAME_STALE_S and self.gate_active
     sync_ok = self.check_sync(now)
-    mapped_turn = map_icon_to_turn_info(self.icon) if (now - self.tbt_4cc_ts) <= FRAME_STALE_S else -1
+    fresh_4cc = (now - self.tbt_4cc_ts) <= FRAME_STALE_S
+    mapped_turn = map_icon_to_turn_info(self.icon) if fresh_4cc else -1
+    highway_exit_ok = (
+      fresh_4cc
+      and self.icon in GATE_EXEMPT_HIGHWAY_EXIT_ICONS
+      and self.b12_valid
+      and abs(self.azimuth_deg - 90.0) < 0.1
+      and self.tbt_4cc_dist_m is not None
+      and 0.0 <= self.tbt_4cc_dist_m <= HIGHWAY_EXIT_MAX_DIST_M
+    )
+    gate_ok = gate_fresh or highway_exit_ok
 
-    if ql_verified and gate_fresh and sync_ok and mapped_turn > 0 and self.tbt_4cc_dist_m is not None:
+    if ql_verified and gate_ok and sync_ok and mapped_turn > 0 and self.tbt_4cc_dist_m is not None:
       turn_info = mapped_turn
       turn_dist_m = round(self.tbt_4cc_dist_m, 1)
       display_type = self.icon
@@ -374,6 +398,7 @@ class MCanDecoder:
 
     return {
       "gate_active": gate_fresh,
+      "gate_ok": gate_ok,
       "sync_ok": sync_ok,
       "turn_info": turn_info,
       "turn_dist_m": turn_dist_m,

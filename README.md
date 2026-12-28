@@ -194,3 +194,12 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
   - 매 프레임 덤프가 아닌 **코드·상태 변화 시점(`icon` / `cam` / `gate` / `state`) + 활성 중 5초 heartbeat**만 기록해 초경량으로 유지합니다.
   - 등록·미등록 구분 없이 `0x4CC` 원본 hex(`icon`), 거리(`dist_m`, `raw_4cc_dist_m`, `raw_63e_dist_m`), `0x642` 활성 게이트, `0x63E` 방위각, `0x4E7` 경고 원본 hex(`cam`), 제한속도(`lim`), 단속거리를 모두 한국 시각(`kst`)·UTC(`ts`)와 함께 보존합니다.
   - **디스크 안전 상한**: 최대 **50개 파일 / 총 10 MiB / 단일 파일 2 MiB** 상한으로 오래된 파일부터 자동 정리되며, 모든 I/O는 예외 격리(`try/except`)되어 주행·브리지 통신에 0% 영향입니다.
+## v0.5.0.10 변경 사항 (왕복 실도로 검증 반영 — P1 근접 선점 버그 2건 수정 + `0x11` 고속도로 IC 출구 매핑 + 신규 진단 라벨 10종)
+- **P1 근접 M-CAN 선점 경계 버그 2건 수정 (`apply_patch.py` → `carrot_serv.py`)**:
+  1. **`0.0m` 정점 직전 조기 해제 수정**: `0.0 < _mdist <= 600.0` → `0.0 <= _mdist <= 600.0`으로 보완해, M-CAN이 회전 정점 3~5초 전 `0.0m`에 도달할 때 C-CAN 원거리 회전으로 튀며 깜빡이가 꺼지던 현상을 차단했습니다(`0x4CC` 종료·재탐색은 `turn_info=-1`로 즉시 해제).
+  2. **연속 반대 방향 회전 마진 축소**: 우회전 직후 50~150m 뒤에 좌회전이 바로 이어질 때(`turn_info != _mti`) C-CAN 원거리 회전에 덮어쓰이지 않도록 방향 불일치 시 마진을 `200m` → `40m`로 축소했습니다(동일 방향 `turn_info == _mti`일 때는 기존 `200m` 유지).
+- **고속도로 우측 IC 출구 `0x11` → `fork right (ti=4)` 매핑 (`ev9_mcan_bridge.py` · `apply_patch.py`)**:
+  - 정안·남풍세 왕복 실주행에서 2회 교차 검증된 `0x11` 고속도로 우측 출구 코드를 `ti=4`(우분기)로 연결했습니다.
+  - 일반 코드와 달리 `0x11`은 `0x642` 게이트가 꺼진 상태(`gate=0`)로 송출되므로, **Fail-Closed 5중 조건**(`ql_verified=True`, `icon == 0x11`, `b12_valid=True`, `azimuth == 90.0°`, `sync_ok=True`, `0.0 <= dist <= 1500.0m`)을 모두 통과할 때만 예외 허용(`gate_ok=True`)하도록 브리지와 `carrot_serv.py` 양쪽을 대칭 보호했습니다(`gate_active` 원본 값은 로그 정확성을 위해 그대로 유지).
+- **왕복 확정 `0x4CC` 진단 라벨 10종 추가 (`ev9_mcan_bridge.py` `ICON_NAMES`, 제어 무영향)**:
+  - `0x0D`(`ramp_merge_near`), `0x11`(`highway_ic_exit_right`), `0x2C`(`overpass_branch_near`), `0x30`(`tollgate`), `0x51`(`overpass_right_preview`), `0x58`(`overpass_left_preview`), `0x5B`(`underpass_left_preview`), `0xA1`(`highway_entry_fork`), `0xA4`(`highway_exit_preview`), `0xB2`(`tollgate_long_preview`).
