@@ -28,7 +28,7 @@ import termios
 import time
 import tty
 
-BRIDGE_VERSION = "v0.5.0.10"
+BRIDGE_VERSION = "v0.5.0.12"
 ALLOWED_USB_IDS = (("ad50", "60c4"),)
 REQUIRED_FW_SUBSTR = b"carrot-b1-slcan-2"
 IPC_PATH = Path("/dev/shm/ev9_mcan_tbt.json")
@@ -53,6 +53,7 @@ MAX_RX_BUFFER = 131072
 # 1=left, 2=right, 4=right fork, 8=destination, 9=straight continue (no ATC turn)
 ICON_TO_TURN_INFO = {
   0x46: 1,  # Left turn
+  0x48: 7,  # U-turn (v0.5.0.12: 2026-12-29 PM 2/2 verified, gate=1, sync=1, az=0.0)
   0x43: 2,  # Right turn (3 o'clock)
   0x42: 4,  # Right fork (1 o'clock, verified Run 3/4/5/7)
   0x11: 4,  # Highway right IC exit ramp (v0.5.0.10: strict gate-exempt guard: az=90.0, sync=1, <=1500m)
@@ -84,7 +85,7 @@ ICON_NAMES = {
   0x43: "right_turn_3h",            # Run 2-7 verified
   0x46: "left_turn",                # Run 2-7 verified
   0x47: "arterial_straight",        # Run 3/4 verified
-  0x48: "unmapped_0x48",            # Run 5 observed (120->5m)
+  0x48: "u_turn",                   # Verified 2026-12-29 PM 2/2 (17:38/17:47, gate=1, sync=1, az=0.0)
   0x51: "overpass_right_preview",   # Overpass right side preview (800->400m -> 0x2C az=90)
   0x54: "underpass_right_preview",  # Underpass right side preview (1.8km->110m -> 0x2E az=90)
   0x58: "overpass_left_preview",    # Overpass left/entry preview (-> 0x2C az=270)

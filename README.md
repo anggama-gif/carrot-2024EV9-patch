@@ -29,6 +29,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - **`v0.1.1`**: 백그라운드 `git fetch` 중에도 `[패치 pull]`이 막히지 않도록 `repo_lock` 해제, 웹/Python 전용 패치 시 `prebuilt` 유지(불필요한 재빌드 방지), 실패 토스트에 실제 오류 내용 표시.
 - **`v0.1`**: 이중깃풀 기본 뼈대 구축 (`install_on_comma.sh`, `apply_patch.py`, 당근웹 `[패치 pull]` 버튼 및 `[git pull]` 후 자동 재적용 훅).
 
+![v0.1 패치 pull & v0.3.1 Tailscale VPN 시안](preview_v031_git_vpn.png)
+
 ## v0.4.1 (단독 1개 항목 — `hud_renderer.py`만 변경, 순수 Python / C++ 재빌드 없음)
 - **`hud_renderer.py`**: 좌상단 **당근맨 로고(`carrot_wheel_cap.png`) 제거** 및 코바파일럿 스타일 기본 핸들(`icons_mici/wheel.png`, `52×52` 고정) 적용
   - 실제 조향(`preEnabled` 제외) 시에만 초록 `(0, 255, 64)`, `steerRequired` 주황 `(255, 115, 0)`, 비활성 반투명 흰색(`alpha 0.35`), `0.1s` 부드러운 전환
@@ -210,3 +212,13 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
   - **안전 필터**: `0x4E7` 스쿨존(`0x60`)·고정/이동/구간단속(`0x10`/`0x20`/`0x30`)·경계(`0x50`)·과속방지턱(`0xB0`) 활성 시 보정 차단, 비전 커브 감속(`vturn`) 독립 유지.
   - 보호구역이 아닐 때 M-CAN `0x4E7` 실시간 제한속도가 `fork_speed`보다 높으면 최대 `60 km/h`까지 반영, 미수신 시 `v_ego_kph >= 45`인 간선도로에서만 `min(v_ego_kph * 0.8, 50.0)` 적용.
   - `--revert` 100% 바이트 단위 원복 지원.
+
+## v0.5.0.12 (2026-12-29)
+- **고속 일반국도(`caRoad=0`) 분기 상한 속도 캡 `60 km/h` (`apply_patch.py` → `carrot_serv.py`)**:
+  - `not controlled_access` 및 분기(`ti=3, 4`)에서 `fork_speed >= 70 km/h`(예: 12/29 `17:34` `nRoadLimitSpeed=90` 유지)일 때 `fork_speed = min(fork_speed, 60.0)` 적용.
+  - 기존 `v0.5.0.11`의 `30 km/h` 고착 하한 보정 및 보호구역 차단, 비전 커브 감속(`vturn`), 고속도로 `adaptive` 로직은 그대로 유지.
+  - `v0.5.0.11 → v0.5.0.12` 자동 업그레이드 및 `--revert` 100% 바이트 단위 원복 지원.
+- **`0x4CC = 0x48` 유턴(U-turn) 실차 확정 매핑 (`ev9_mcan_bridge.py`)**:
+  - 2026-12-29 오후 실주행(`17:38`, `17:47`) 2/2 확정 (`gate=1, sync=1, az=0.0°`, C-CAN 생략).
+  - `ICON_NAMES[0x48] = "u_turn"` 확정 및 `ICON_TO_TURN_INFO[0x48] = 7` 매핑 (180° 급조향 없이 유턴 지점 앞 정지 감속 접근, 기존 `gate_active + sync_ok + b12_valid` 필수 유지).
+- **문서 업데이트 (`README.md`)**: `v0.1` `[패치 pull]` 및 `v0.3.1` `VPN ON (100.102.10.10)` 실사용 시안(`preview_v031_git_vpn.png`) 추가.

@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.5.0.11"
+PATCH_VERSION = "v0.5.0.12"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -1517,7 +1517,7 @@ CSERV_FORK_SPEED_OLD = """    road_speed = self.nRoadLimitSpeed
     fork_speed = road_speed
     controlled_access = highway if controlled_access is None else (controlled_access or highway)"""
 
-CSERV_FORK_SPEED_NEW = f"""    road_speed = self.nRoadLimitSpeed
+CSERV_FORK_SPEED_LEGACY_V05011 = f"""    road_speed = self.nRoadLimitSpeed
     fork_speed = road_speed
     controlled_access = highway if controlled_access is None else (controlled_access or highway)
     if not controlled_access and x_turn_info in (3, 4) and 0.0 < fork_speed < 50.0:  # [{PATCH_MARKER}_V05011_FORK_SPEED]
@@ -1539,6 +1539,41 @@ CSERV_FORK_SPEED_NEW = f"""    road_speed = self.nRoadLimitSpeed
             fork_speed = max(fork_speed, min(v_ego_kph * 0.8, 50.0))
       except Exception:
         pass"""
+
+CSERV_FORK_SPEED_NEW = f"""    road_speed = self.nRoadLimitSpeed
+    fork_speed = road_speed
+    controlled_access = highway if controlled_access is None else (controlled_access or highway)
+    if not controlled_access and x_turn_info in (3, 4):  # [{PATCH_MARKER}_V05012_FORK_SPEED]
+      if 0.0 < fork_speed < 50.0:
+        try:
+          _ev9_protected = False
+          _ev9_mcan_lim = 0.0
+          with open("/dev/shm/ev9_mcan_tbt.json", "r", encoding="utf-8") as _mf:
+            _md = json.load(_mf)
+          if (_md.get("alive") is True and _md.get("ql_verified") is True
+              and 0.0 <= (time.monotonic() - float(_md.get("ts_mono", -999.0))) <= 1.5):
+            _ev9_cam = str(_md.get("cam_type", "0x00")).upper()
+            if _ev9_cam in ("0X10", "0X20", "0X30", "0X50", "0X60", "0XB0"):
+              _ev9_protected = True
+            _ev9_mcan_lim = float(_md.get("spd_limit", 0) or 0)
+          if not _ev9_protected:
+            if _ev9_mcan_lim > fork_speed:
+              fork_speed = min(_ev9_mcan_lim, 60.0)
+            elif v_ego_kph >= 45.0:
+              fork_speed = max(fork_speed, min(v_ego_kph * 0.8, 50.0))
+        except Exception:
+          pass
+      elif fork_speed >= 70.0:
+        fork_speed = min(fork_speed, 60.0)"""
+
+
+def apply_cserv_fork_speed(text: str) -> tuple[str, str]:
+    marker = f"[{PATCH_MARKER}_V05012_FORK_SPEED]"
+    if marker in text:
+        return text, "already"
+    if CSERV_FORK_SPEED_LEGACY_V05011 in text:
+        return text.replace(CSERV_FORK_SPEED_LEGACY_V05011, CSERV_FORK_SPEED_NEW, 1), "applied"
+    return replace_once(text, CSERV_FORK_SPEED_OLD, CSERV_FORK_SPEED_NEW, marker)
 
 
 def apply_cserv_mcan(text: str) -> tuple[str, str]:
@@ -1648,7 +1683,7 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
             repo / "openpilot/selfdrive/carrot/carrot_serv.py",
             [
                 ("mcan:carrot_serv_tbt", apply_cserv_mcan),
-                ("mcan:carrot_serv_fork_speed", lambda t: replace_once(t, CSERV_FORK_SPEED_OLD, CSERV_FORK_SPEED_NEW, f"[{PATCH_MARKER}_V05011_FORK_SPEED]")),
+                ("mcan:carrot_serv_fork_speed", apply_cserv_fork_speed),
             ],
         ),
     ]
@@ -1880,7 +1915,7 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "openpilot/selfdrive/carrot/carrot_serv.py",
-            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(t, CSERV_FORK_SPEED_NEW, CSERV_FORK_SPEED_OLD)[0], CSERV_MCAN_NEW, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0506, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05, CSERV_MCAN_OLD)[0],
+            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(t, CSERV_FORK_SPEED_NEW, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05011, CSERV_FORK_SPEED_OLD)[0], CSERV_MCAN_NEW, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0506, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05, CSERV_MCAN_OLD)[0],
         ),
     ]
     for path, fn in reverts:
