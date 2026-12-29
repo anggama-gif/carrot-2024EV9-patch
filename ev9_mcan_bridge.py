@@ -28,7 +28,7 @@ import termios
 import time
 import tty
 
-BRIDGE_VERSION = "v0.5.0.10"
+BRIDGE_VERSION = "v0.5.1.0"
 ALLOWED_USB_IDS = (("ad50", "60c4"),)
 REQUIRED_FW_SUBSTR = b"carrot-b1-slcan-2"
 IPC_PATH = Path("/dev/shm/ev9_mcan_tbt.json")
@@ -47,12 +47,14 @@ def is_paused() -> bool:
 PUBLISH_INTERVAL_S = 0.2
 HEALTH_CHECK_INTERVAL_S = 5.0
 FRAME_STALE_S = 1.0
+SYNC_GLITCH_HOLD_S = 0.35  # v0.5.1.0: hold 0.2s distance-step sync=0 glitch (clear on icon/0x02/0x03/gate=0)
 MAX_RX_BUFFER = 131072
 
 # 0x4CC (TBT_CORE) verified EV9 icon -> carrot_serv vehicleNaviTurnInfo mapping
 # 1=left, 2=right, 4=right fork, 8=destination, 9=straight continue (no ATC turn)
 ICON_TO_TURN_INFO = {
   0x46: 1,  # Left turn
+  0x48: 7,  # U-turn (v0.5.0.12: 2026-12-29 PM 2/2 verified, gate=1, sync=1, az=0.0)
   0x43: 2,  # Right turn (3 o'clock)
   0x42: 4,  # Right fork (1 o'clock, verified Run 3/4/5/7)
   0x11: 4,  # Highway right IC exit ramp (v0.5.0.10: strict gate-exempt guard: az=90.0, sync=1, <=1500m)
@@ -84,8 +86,8 @@ ICON_NAMES = {
   0x43: "right_turn_3h",            # Run 2-7 verified
   0x46: "left_turn",                # Run 2-7 verified
   0x47: "arterial_straight",        # Run 3/4 verified
-  0x48: "unmapped_0x48",            # Run 5 observed (120->5m)
-  0x51: "overpass_right_preview",   # Overpass right side preview (800->400m -> 0x2C az=90)
+  0x48: "u_turn",                   # Verified 2026-12-29 PM 2/2 (17:38/17:47, gate=1, sync=1, az=0.0)
+  0x51: "overpass_right_far",       # Overpass right side far preview (12/28 11ev: 800->400m -> 0x2C 400->60m az=90)
   0x54: "underpass_right_preview",  # Underpass right side preview (1.8km->110m -> 0x2E az=90)
   0x58: "overpass_left_preview",    # Overpass left/entry preview (-> 0x2C az=270)
   0x5B: "underpass_left_preview",   # Underpass left/entry preview (-> 0x2E az=270)
@@ -261,6 +263,20 @@ class MCanDecoder:
     self.lane_dist_m: int | None = None
     self.lane_ts = 0.0
 
+    # v0.5.1.0: fail-closed 0.35s sync=0 distance-step glitch hold state
+    self._hold_icon = 0
+    self._hold_turn_info = -1
+    self._hold_turn_dist_m = 0.0
+    self._hold_display_type = 0
+    self._hold_ts = 0.0
+
+  def _clear_sync_hold(self) -> None:
+    self._hold_icon = 0
+    self._hold_turn_info = -1
+    self._hold_turn_dist_m = 0.0
+    self._hold_display_type = 0
+    self._hold_ts = 0.0
+
   def note_raw_line(self, now: float | None = None) -> None:
     if now is None:
       now = time.monotonic()
@@ -299,11 +315,12 @@ class MCanDecoder:
         self.tbt_63e_ts = 0.0
         self.tbt_63e_dist_m = None
       elif not new_gate and self.gate_active:
-        # ON -> OFF falling edge: immediately purge stale 0x4CC / 0x63E
+        # ON -> OFF falling edge: immediately purge stale 0x4CC / 0x63E and sync hold
         self.tbt_63e_ts = 0.0
         self.tbt_63e_dist_m = None
         self.tbt_4cc_ts = 0.0
         self.tbt_4cc_dist_m = None
+        self._clear_sync_hold()
       self.gate_active = new_gate
       self.gate_ts = now
     elif can_id == 0x4CC:
@@ -320,6 +337,9 @@ class MCanDecoder:
       if self.icon in INACTIVE_ICONS or not self.b12_valid:
         self.tbt_63e_ts = 0.0
         self.tbt_63e_dist_m = None
+        self._clear_sync_hold()
+      elif self._hold_icon and self.icon != self._hold_icon:
+        self._clear_sync_hold()
     elif can_id == 0x63E:
       self.tbt_63e_scale = data[0] & 0x0F
       self.tbt_63e_dec = (data[0] >> 4) & 0x0F
@@ -387,11 +407,34 @@ class MCanDecoder:
     )
     gate_ok = gate_fresh or highway_exit_ok
 
+    sync_held = False
     if ql_verified and gate_ok and sync_ok and mapped_turn > 0 and self.tbt_4cc_dist_m is not None:
       turn_info = mapped_turn
       turn_dist_m = round(self.tbt_4cc_dist_m, 1)
       display_type = self.icon
+      self._hold_icon = self.icon
+      self._hold_turn_info = turn_info
+      self._hold_turn_dist_m = turn_dist_m
+      self._hold_display_type = display_type
+      self._hold_ts = now
+    elif (
+      ql_verified
+      and gate_ok
+      and fresh_4cc
+      and self.b12_valid
+      and self.icon not in INACTIVE_ICONS
+      and mapped_turn > 0
+      and self._hold_turn_info > 0
+      and self.icon == self._hold_icon
+      and 0.0 <= (now - self._hold_ts) <= SYNC_GLITCH_HOLD_S
+    ):
+      # v0.5.1.0: bridge single-frame (0.2s) 0x4CC/0x63E distance-step sync=0 glitch
+      turn_info = self._hold_turn_info
+      turn_dist_m = self._hold_turn_dist_m
+      display_type = self._hold_display_type
+      sync_held = True
     else:
+      self._clear_sync_hold()
       turn_info = -1
       turn_dist_m = 0.0
       display_type = 0
@@ -399,7 +442,9 @@ class MCanDecoder:
     return {
       "gate_active": gate_fresh,
       "gate_ok": gate_ok,
-      "sync_ok": sync_ok,
+      "sync_ok": sync_ok or sync_held,
+      "sync_raw_ok": sync_ok,
+      "sync_held": sync_held,
       "turn_info": turn_info,
       "turn_dist_m": turn_dist_m,
       "display_type": display_type,
@@ -609,6 +654,7 @@ class MCanEventLogger:
         "raw_63e_dist_m": payload.get("raw_63e_dist_m"),
         "gate": 1 if gate else 0,
         "sync": 1 if sync else 0,
+        "sync_held": 1 if payload.get("sync_held") else 0,
         "disp": disp,
         "az": az,
         "cam": cam,
@@ -849,7 +895,10 @@ def build_ipc_payload(
   now_mono = time.monotonic()
   snap = decoder.snapshot(now=now_mono, ql_verified=ql_verified) if decoder is not None else {
     "gate_active": False,
+    "gate_ok": False,
     "sync_ok": False,
+    "sync_raw_ok": False,
+    "sync_held": False,
     "turn_info": -1,
     "turn_dist_m": 0.0,
     "display_type": 0,

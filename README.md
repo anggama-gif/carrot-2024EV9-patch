@@ -21,13 +21,15 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - 당근웹 VPN 접속: `http://<100.x.x.x>:7000` (`git pull`/`패치 pull` 후에도 로그인·IP 유지)
 
 ## 버전 이력
-- **`v0.3.1`**: 당근웹 `도구` → `Git Commands`에 **`Tailscale VPN ON/OFF + 현재 IP 표시` 버튼** 추가 (VPN 주소로 접속 중일 때 끄기 차단 안전 가드 포함, 순수 Python/JS 무재빌드).
-- **`v0.3`**: 독립 유저스페이스 Tailscale VPN 설치 스크립트(`setup_tailscale.sh`) 추가 — `/data/openpilot` 바깥(`/data/tailscale/`) 영구 보관, `vpn_off` 수동 끄기 기억, `@reboot` 자동 실행.
-- **`v0.2.2`**: `controlsd.py` `parallax` 조건문 정규식 매칭으로 `uses_steering` / `parallaxMode == 2` / `parallaxMode in (...)` 등 모든 `carrot-wip` 버전 자동 호환.
-- **`v0.2.1`**: `controlsd.py` S-커브 앵커 구버전(`parallax.parallaxMode == 2`)·신버전(`uses_steering(parallax)`) 동시 호환.
-- **`v0.2`**: 핸들 조향 탄젠트(`tanh`) 비선형 마찰 보정(`latcontrol_torque.py`, 기본 `25 = 0.25 m/s²`, 고속 직선 P 오차 `-35%` 완화) + 2차 임계감쇠 S-커브 곡률 필터(`controlsd.py`, 모드 `1`, 차선 모드 `≥ 30 km/h`) 추가 (`Golgory/carrot-ioniq5n-patch` v7.9.3 기반, 최신 `carrot-wip` 앵커 대응, 순수 Python 무재빌드).
-- **`v0.1.1`**: 백그라운드 `git fetch` 중에도 `[패치 pull]`이 막히지 않도록 `repo_lock` 해제, 웹/Python 전용 패치 시 `prebuilt` 유지(불필요한 재빌드 방지), 실패 토스트에 실제 오류 내용 표시.
 - **`v0.1`**: 이중깃풀 기본 뼈대 구축 (`install_on_comma.sh`, `apply_patch.py`, 당근웹 `[패치 pull]` 버튼 및 `[git pull]` 후 자동 재적용 훅).
+- **`v0.1.1`**: 백그라운드 `git fetch` 중에도 `[패치 pull]`이 막히지 않도록 `repo_lock` 해제, 웹/Python 전용 패치 시 `prebuilt` 유지(불필요한 재빌드 방지), 실패 토스트에 실제 오류 내용 표시.
+- **`v0.2`**: 핸들 조향 탄젠트(`tanh`) 비선형 마찰 보정(`latcontrol_torque.py`, 기본 `25 = 0.25 m/s²`, 고속 직선 P 오차 `-35%` 완화) + 2차 임계감쇠 S-커브 곡률 필터(`controlsd.py`, 모드 `1`, 차선 모드 `≥ 30 km/h`) 추가 (`Golgory/carrot-ioniq5n-patch` v7.9.3 기반, 최신 `carrot-wip` 앵커 대응, 순수 Python 무재빌드).
+- **`v0.2.1`**: `controlsd.py` S-커브 앵커 구버전(`parallax.parallaxMode == 2`)·신버전(`uses_steering(parallax)`) 동시 호환.
+- **`v0.2.2`**: `controlsd.py` `parallax` 조건문 정규식 매칭으로 `uses_steering` / `parallaxMode == 2` / `parallaxMode in (...)` 등 모든 `carrot-wip` 버전 자동 호환.
+- **`v0.3`**: 독립 유저스페이스 Tailscale VPN 설치 스크립트(`setup_tailscale.sh`) 추가 — `/data/openpilot` 바깥(`/data/tailscale/`) 영구 보관, `vpn_off` 수동 끄기 기억, `@reboot` 자동 실행.
+- **`v0.3.1`**: 당근웹 `도구` → `Git Commands`에 **`Tailscale VPN ON/OFF + 현재 IP 표시` 버튼** 추가 (VPN 주소로 접속 중일 때 끄기 차단 안전 가드 포함, 순수 Python/JS 무재빌드).
+
+![v0.1 패치 pull & v0.3.1 Tailscale VPN 시안](preview_v031_git_vpn.png)
 
 ## v0.4.1 (단독 1개 항목 — `hud_renderer.py`만 변경, 순수 Python / C++ 재빌드 없음)
 - **`hud_renderer.py`**: 좌상단 **당근맨 로고(`carrot_wheel_cap.png`) 제거** 및 코바파일럿 스타일 기본 핸들(`icons_mici/wheel.png`, `52×52` 고정) 적용
@@ -203,3 +205,30 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
   - 일반 코드와 달리 `0x11`은 `0x642` 게이트가 꺼진 상태(`gate=0`)로 송출되므로, **Fail-Closed 5중 조건**(`ql_verified=True`, `icon == 0x11`, `b12_valid=True`, `azimuth == 90.0°`, `sync_ok=True`, `0.0 <= dist <= 1500.0m`)을 모두 통과할 때만 예외 허용(`gate_ok=True`)하도록 브리지와 `carrot_serv.py` 양쪽을 대칭 보호했습니다(`gate_active` 원본 값은 로그 정확성을 위해 그대로 유지).
 - **왕복 확정 `0x4CC` 진단 라벨 10종 추가 (`ev9_mcan_bridge.py` `ICON_NAMES`, 제어 무영향)**:
   - `0x0D`(`ramp_merge_near`), `0x11`(`highway_ic_exit_right`), `0x2C`(`overpass_branch_near`), `0x30`(`tollgate`), `0x51`(`overpass_right_preview`), `0x58`(`overpass_left_preview`), `0x5B`(`underpass_left_preview`), `0xA1`(`highway_entry_fork`), `0xA4`(`highway_exit_preview`), `0xB2`(`tollgate_long_preview`).
+
+## v0.5.0.11 (2026-12-29)
+- **일반도로 분기(`ti=3, 4`) C-CAN 제한속도 30 km/h 고착 과감속 방지 (`carrot_serv.py`)**:
+  - `not controlled_access` 및 `0 < fork_speed < 50` 조건에서 M-CAN `/dev/shm/ev9_mcan_tbt.json` 교차 검증.
+  - **안전 필터**: `0x4E7` 스쿨존(`0x60`)·고정/이동/구간단속(`0x10`/`0x20`/`0x30`)·경계(`0x50`)·과속방지턱(`0xB0`) 활성 시 보정 차단, 비전 커브 감속(`vturn`) 독립 유지.
+  - 보호구역이 아닐 때 M-CAN `0x4E7` 실시간 제한속도가 `fork_speed`보다 높으면 최대 `60 km/h`까지 반영, 미수신 시 `v_ego_kph >= 45`인 간선도로에서만 `min(v_ego_kph * 0.8, 50.0)` 적용.
+  - `--revert` 100% 바이트 단위 원복 지원.
+
+## v0.5.0.12 (2026-12-29)
+- **고속 일반국도(`caRoad=0`) 분기 상한 속도 캡 `60 km/h` (`apply_patch.py` → `carrot_serv.py`)**:
+  - `not controlled_access` 및 분기(`ti=3, 4`)에서 `fork_speed >= 70 km/h`(예: 12/29 `17:34` `nRoadLimitSpeed=90` 유지)일 때 `fork_speed = min(fork_speed, 60.0)` 적용.
+  - 기존 `v0.5.0.11`의 `30 km/h` 고착 하한 보정 및 보호구역 차단, 비전 커브 감속(`vturn`), 고속도로 `adaptive` 로직은 그대로 유지.
+  - `v0.5.0.11 → v0.5.0.12` 자동 업그레이드 및 `--revert` 100% 바이트 단위 원복 지원.
+- **`0x4CC = 0x48` 유턴(U-turn) 실차 확정 매핑 (`ev9_mcan_bridge.py`)**:
+  - 2026-12-29 오후 실주행(`17:38`, `17:47`) 2/2 확정 (`gate=1, sync=1, az=0.0°`, C-CAN 생략).
+  - `ICON_NAMES[0x48] = "u_turn"` 확정 및 `ICON_TO_TURN_INFO[0x48] = 7` 매핑 (180° 급조향 없이 유턴 지점 앞 정지 감속 접근, 기존 `gate_active + sync_ok + b12_valid` 필수 유지).
+- **문서 업데이트 (`README.md`)**: `v0.1` `[패치 pull]` 및 `v0.3.1` `VPN ON (100.102.10.10)` 실사용 시안(`preview_v031_git_vpn.png`) 추가.
+
+## v0.5.1.0 (2026-12-29)
+- **M-CAN 0.2초 거리 갱신 `sync=0` 글리치 홀드 (`ev9_mcan_bridge.py`)**:
+  - `0x4CC`/`0x63E` 거리 단차 갱신 순간 발생하는 1프레임(약 `0.2초`) `sync=0` 끊김을 최대 `0.35초`(`SYNC_GLITCH_HOLD_S`) 동안 직전 유효 TBT 값으로 유지(`sync_held=true` 기록).
+  - **Fail-Closed 즉시 해제 조건**: `gate=0`, 비활성/재탐색/종료 아이콘(`0x00/0x02/0x03/0x08/0x09`), `b[1..2] != 0000`, 아이콘 변경, 또는 `0.35초` 초과 시 즉시 해제.
+- **`0x4CC = 0x51` 라벨 확정 정리 (`ev9_mcan_bridge.py`)**:
+  - 2026-12-28 누적 감사(`15:16~15:17` 11건, `800→400m` → `0x2C 400→60m az=90°` 2단계 인계) 결과를 반영해 `ICON_NAMES[0x51]`을 `overpass_right_preview` → `overpass_right_far`로 정리 (`ti=-1` 안전 미매핑 유지).
+- **합류차선 확장 시그니처 로그 전용 감지기 추가 (`apply_patch.py` → `carrot_serv.py`, 제어 영향 0%)**:
+  - 전체 누적 386세그먼트(6.08시간) 마스터 감사에서 8/8 적중·오탐 0건으로 검증된 확장 합류 시그니처(`strict_3way` / `ext_hwy`: `vehicleNaviLaneCount 1→2+` · 도로등급 `LC` 전환 `2→1/2→0/0→2` · `leftLaneLine == 10` 백색 점선 개방)를 **제어 변수 일체 무변경, 로그 전용**으로 `/data/ev9_mcan_logs/merge_detect_YYYYMMDD.jsonl`에 기록 (5초 쿨다운, 일 1 MiB 상한, 예외 격리).
+  - `v0.5.0.12 → v0.5.1.0` 자동 업그레이드 및 `--revert` 100% 바이트 단위 원복 지원.
