@@ -243,3 +243,16 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - **구 `merge_detect` 정리 & 합류 자동화 백로그 추적**:
   - EV4 전용 `CS.vehicleNaviLaneCount` 기반 미동작 로거 코드를 `carrot_serv.py`에서 깔끔히 제거.
   - 합류 자동화(`0x4A3 LinkClass + 0x161 LL=6`, 현재 누적 **9/20건 · 오탐 0건 · 0.0초 동시 반응**)는 `rlog` 표본 20건·오탐 0건 달성 시 안전 가드와 함께 정식 단계적 반영 예정.
+
+## v0.5.1.2 (2026-12-30)
+- **W2 연속 반대방향 회전 깜빡이 잔광 보류 (`blink_source.py` / `blink_policy.py` / `blink_turn_journey.py` + `selfdrived.py`)**:
+  - `hyundai_kick.py` 안전 불변식(`self.seen`, `fresh 0.4s`, `not (lb or rb)`) 무수정 유지.
+  - 좌/우 깜빡이 잔광(`lamps_dark == False`) 중 `TurnJourney.pending` 조기 승격을 최대 `3.5s` 보류(`waiting_lamp_dark`) 후 소등 첫 프레임 즉시 점등 (운전자 개입·거리 이탈·`atc_type` 변경 시 즉시 폐기).
+  - `selfdrived.py L778`: `<=43m` 직결 `"turn left" ↔ "turn right"` 전환 시 `audioTurn` 누락 방지.
+- **Bus 0 `0x4DC` (`NEW_MSG_4DC`) 단독 추가 (`carstate.py` + `hyundai_canfd_generated.dbc`)**:
+  - 481세그 100% 검증(`3,246/3,246f`) 완료된 GV80 PE 8B 램프 곡률 메시지 단독 구독 (`0x2D3`·`0x380` 미접촉).
+- **유턴(`ti=7`) 좌측 포켓·좌깜빡이 + `0x48` 고속도로 루프 가드 (`carrot_serv.py`)**:
+  - 일반도로(`not controlled_access`) 유턴 `ti=7`: `43~150m` `atc left`, `0~43m` `turn left` (감속 `stop_speed=1 km/h` 유지).
+  - 고속도로/자동차전용도로(`naviMotorway` or `vehicleNaviControlledAccessRoad`)에서 M-CAN `0x48 (ti=7)` 차단.
+- **브리지 `hb` 로깅 보강 (`ev9_mcan_bridge.py`)**:
+  - 시동 OFF 전원 차단 시 `evt="close"` 미기록 대비, `hb` 및 이벤트 행에 `sync_held_count` 누적치 상시 기록.
