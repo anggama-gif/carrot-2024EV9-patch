@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.5.1.2"
+PATCH_VERSION = "v0.5.2.0"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -1944,6 +1944,147 @@ CARSTATE_4DC_ADDR_OLD = """    if CP.carFingerprint == CAR.GENESIS_GV80_PE:
 CARSTATE_4DC_ADDR_NEW = f"""    if CP.carFingerprint in (CAR.GENESIS_GV80_PE, CAR.KIA_EV9):  # [{PATCH_MARKER}_V0512_4DC_ADDR]
       nav_addresses += (0x4DC,)"""
 
+# ---------------------------------------------------------------------------
+# 6. EV9 v0.5.2.0 Driving Stability Patches (486-seg + KovaPilot audited)
+#    (a) W6: carrot_serv.py _apply_speed_source_gas_floor Fix A+B
+#    (b) 0x1FA: carstate.py Bus 0 CLUSTER_SPEED_LIMIT.SPEED_LIMIT_1 fallback
+#    (c) W7: radar_motion/controller.py Strict Cut-out Guard G3+ (v_lead>=4.0)
+# ---------------------------------------------------------------------------
+CSERV_W6_OLD = """    elif source == "bump":
+      if self.gas_override_speed <= 0:
+        if speed_event_gas_rising and desired_speed < v_ego_kph:
+          self.gas_override_speed = v_ego_kph
+      elif CS.gasPressed:
+        self.gas_override_speed = max(v_ego_kph, self.gas_override_speed)
+    elif CS.gasPressed and not self.gas_pressed_state:"""
+
+CSERV_W6_NEW = f"""    elif source in ("bump", "hda_atc", "atc"):  # [{PATCH_MARKER}_V0520_W6_GAS_FLOOR]
+      if self.gas_override_speed <= 0:
+        if speed_event_gas_rising and desired_speed < v_ego_kph:
+          self.gas_override_speed = v_ego_kph
+      elif CS.gasPressed:
+        self.gas_override_speed = max(v_ego_kph, self.gas_override_speed)
+      elif (source in ("hda_atc", "atc") and self.xTurnInfo in (1, 2) and
+            0 < self.xDistToTurn <= 100):
+        self.gas_override_speed = 0
+    elif CS.gasPressed and not self.gas_pressed_state:"""
+
+CARSTATE_4DC_MSGS_V0520 = f"""      if CP.carFingerprint == CAR.GENESIS_GV80_PE:
+        msgs.append((LEGACY_NAVI_RAMP_4DC_MSG, math.nan))
+        alt_msgs.append((CANFD_NAVI_STATUS_MSG, math.nan))
+      elif CP.carFingerprint == CAR.KIA_EV9:  # [{PATCH_MARKER}_V0520_4DC_ISLW_MSGS]
+        msgs.append((LEGACY_NAVI_RAMP_4DC_MSG, math.nan))
+        msgs.append(("CLUSTER_SPEED_LIMIT", math.nan))"""
+
+def apply_carstate_ev9_msgs(text: str) -> tuple[str, str]:
+    marker = f"[{PATCH_MARKER}_V0520_4DC_ISLW_MSGS]"
+    if marker in text:
+        return text, "already"
+    if CARSTATE_4DC_MSGS_NEW in text:
+        return text.replace(CARSTATE_4DC_MSGS_NEW, CARSTATE_4DC_MSGS_V0520, 1), "applied"
+    if CARSTATE_4DC_MSGS_OLD in text:
+        return text.replace(CARSTATE_4DC_MSGS_OLD, CARSTATE_4DC_MSGS_V0520, 1), "applied"
+    raise RuntimeError("Anchor not found for navi:carstate_4dc_islw_msgs")
+
+CARSTATE_ISLW_OLD = """    elif (self.CP.carFingerprint == CAR.GENESIS_GV80_PE and self.is_metric and ret.speedLimit == 0 and
+          self._pv5_navi_message_fresh(cp, cp_alt, CANFD_NAVI_STATUS_MSG, 0x380, 24)):
+      # A-CAN 0x380/24B byte 12 carries cluster speed limit (km/h) as fallback when 0x4A3 reports 0.
+      status_limit = cp_alt.dat.get(0x380, b"")[12]
+      if 0 < status_limit < 255:
+        ret.speedLimit = status_limit"""
+
+CARSTATE_ISLW_NEW = f"""    elif (self.CP.carFingerprint == CAR.GENESIS_GV80_PE and self.is_metric and ret.speedLimit == 0 and
+          self._pv5_navi_message_fresh(cp, cp_alt, CANFD_NAVI_STATUS_MSG, 0x380, 24)):
+      # A-CAN 0x380/24B byte 12 carries cluster speed limit (km/h) as fallback when 0x4A3 reports 0.
+      status_limit = cp_alt.dat.get(0x380, b"")[12]
+      if 0 < status_limit < 255:
+        ret.speedLimit = status_limit
+    elif (self.CP.carFingerprint == CAR.KIA_EV9 and self.is_metric and ret.speedLimit == 0 and
+          "CLUSTER_SPEED_LIMIT" in cp.vl):  # [{PATCH_MARKER}_V0520_ISLW_1FA]
+      islw_limit = int(cp.vl["CLUSTER_SPEED_LIMIT"]["SPEED_LIMIT_1"])
+      if 0 < islw_limit < 127:
+        ret.speedLimit = islw_limit"""
+
+RADAR_W7_REJECT_OLD = """    self._forced_scc_previous = (time_s, scc)
+    beside, in_lane = _forced_scc_lateral_evidence(scc, points, path, vision, model)"""
+
+RADAR_W7_REJECT_NEW = f"""    self._forced_scc_previous = (time_s, scc)
+    # [{PATCH_MARKER}_V0520_W7_CUTOUT_SCC_GUARD] Strict G3+ (d>=20m, v_lead>=4.0m/s, 1.5s cutout, vis_clear, fr_beside)
+    _recent_co = getattr(self, "_recent_cutout", None)
+    if scc.d_rel >= 20.0 and not _lane_change_active(model) and _recent_co is not None:
+      _scc_v_lead = getattr(scc, "v_lead", None)
+      if _scc_v_lead is None:
+        _vel = getattr(model, "velocity", None) if model is not None else None
+        _vx = getattr(_vel, "x", None) if _vel is not None else None
+        _scc_v_lead = (float(_vx[0]) + scc.v_rel) if (_vx is not None and len(_vx) > 0) else 0.0
+      co_t, co_d, co_y, co_dp = _recent_co
+      if (_scc_v_lead >= 4.0 and 0.0 <= time_s - co_t <= 1.5 and abs(scc.d_rel - co_d) <= 4.0 and
+          abs(co_y) >= 1.8 and abs(co_dp) >= 2.0):
+        vis_clear = not (
+          vision is not None and vision.probability >= 0.35 and
+          abs(vision.d_rel - scc.d_rel) <= max(5.0, scc.d_rel * 0.25) and
+          abs(vision.y_rel) <= 2.2
+        )
+        fr_supp = _scc_physical_support(
+          scc, (p for p in points if p.source == "frontRadar"), path, require_path=False,
+        )
+        fr_beside = (
+          fr_supp is None or (
+            abs(fr_supp.y_rel) >= 1.75 and
+            abs(project_to_model_path(path, fr_supp.d_rel, fr_supp.y_rel).d_path) >= 1.75
+          )
+        )
+        if vis_clear and fr_beside and not any(
+          p.source == "frontRadar" and abs(p.d_rel - scc.d_rel) <= 4.0 and abs(p.y_rel) < 1.75
+          for p in points
+        ):
+          self.forced_scc_rejected_s = time_s
+          return True
+    beside, in_lane = _forced_scc_lateral_evidence(scc, points, path, vision, model)"""
+
+RADAR_W7_UPDATE_OLD = """    if primary_match is None and self.enable_radar_tracks == 3:
+      # Mode 3 tries front-radar/vision first, then SCC unless physical lateral
+      # evidence identifies an adjacent car. Vision remains the final fallback.
+      primary_match = unconditional_scc_match(points)
+      if primary_match is not None and self._reject_forced_scc(primary_match.point, points, path, vision, model, time_s):
+        primary_match = None
+      elif primary_match is None:
+        self.forced_scc_rejected_s = None
+        self._forced_scc_previous = None
+    else:
+      self.forced_scc_rejected_s = None
+      self._forced_scc_previous = None"""
+
+RADAR_W7_UPDATE_NEW = f"""    if primary_match is None and self.enable_radar_tracks == 3:
+      # [{PATCH_MARKER}_V0520_W7_CUTOUT_TRACK] Catch cutout from just-dropped frontRadar primary lead
+      _last_fl = getattr(self, "_last_front_lead", None)
+      if _last_fl is not None and 0.0 <= time_s - _last_fl[0] <= 0.5:
+        _fl_tid = _last_fl[1]
+        for _p in points:
+          if _p.source == "frontRadar" and _p.track_id == _fl_tid:
+            _p_dp = project_to_model_path(path, _p.d_rel, _p.y_rel).d_path
+            if abs(_p.y_rel) >= 1.8 and abs(_p_dp) >= 2.0:
+              self._recent_cutout = (time_s, _p.d_rel, _p.y_rel, _p_dp)
+            break
+      # Mode 3 tries front-radar/vision first, then SCC unless physical lateral
+      # evidence identifies an adjacent car. Vision remains the final fallback.
+      primary_match = unconditional_scc_match(points)
+      if primary_match is not None and self._reject_forced_scc(primary_match.point, points, path, vision, model, time_s):
+        primary_match = None
+      elif primary_match is None:
+        self.forced_scc_rejected_s = None
+        self._forced_scc_previous = None
+    else:
+      if primary_match is not None and primary_match.point.source == "frontRadar":
+        _pt = primary_match.point
+        _pt_dp = project_to_model_path(path, _pt.d_rel, _pt.y_rel).d_path
+        self._last_front_lead = (time_s, _pt.track_id, _pt.d_rel, _pt.y_rel, _pt_dp)
+        if abs(_pt.y_rel) >= 1.8 and abs(_pt_dp) >= 2.0:
+          self._recent_cutout = (time_s, _pt.d_rel, _pt.y_rel, _pt_dp)
+      self.forced_scc_rejected_s = None
+      self._forced_scc_previous = None"""
+
+
 DBC_4DC_BLOCK = """
 BO_ 1244 NEW_MSG_4DC: 8 XXX
  SG_ PROSHORT_OFFSET : 0|13@1+ (1,0) [0|8191] "m" XXX
@@ -2062,6 +2203,7 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("mcan:carrot_serv_tbt", apply_cserv_mcan),
                 ("mcan:carrot_serv_fork_speed", apply_cserv_fork_speed),
                 ("mcan:carrot_serv_uturn_pocket", lambda t: replace_once(t, CSERV_UTURN_OLD, CSERV_UTURN_NEW, f"[{PATCH_MARKER}_V0512_UTURN_POCKET]")),
+                ("atc:carrot_serv_w6_gas_floor", lambda t: replace_once(t, CSERV_W6_OLD, CSERV_W6_NEW, f"[{PATCH_MARKER}_V0520_W6_GAS_FLOOR]")),
             ],
         ),
         (
@@ -2100,8 +2242,16 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
             repo / "opendbc_repo/opendbc/car/hyundai/carstate.py",
             [
                 ("navi:carstate_4dc_init", lambda t: replace_once(t, CARSTATE_4DC_INIT_OLD, CARSTATE_4DC_INIT_NEW, f"[{PATCH_MARKER}_V0512_4DC_INIT]")),
-                ("navi:carstate_4dc_msgs", lambda t: replace_once(t, CARSTATE_4DC_MSGS_OLD, CARSTATE_4DC_MSGS_NEW, f"[{PATCH_MARKER}_V0512_4DC_MSGS]")),
+                ("navi:carstate_4dc_islw_msgs", apply_carstate_ev9_msgs),
                 ("navi:carstate_4dc_addr", lambda t: replace_once(t, CARSTATE_4DC_ADDR_OLD, CARSTATE_4DC_ADDR_NEW, f"[{PATCH_MARKER}_V0512_4DC_ADDR]")),
+                ("navi:carstate_islw_1fa", lambda t: replace_once(t, CARSTATE_ISLW_OLD, CARSTATE_ISLW_NEW, f"[{PATCH_MARKER}_V0520_ISLW_1FA]")),
+            ],
+        ),
+        (
+            repo / "openpilot/selfdrive/carrot/radar_motion/controller.py",
+            [
+                ("radar:w7_cutout_scc_guard", lambda t: replace_once(t, RADAR_W7_REJECT_OLD, RADAR_W7_REJECT_NEW, f"[{PATCH_MARKER}_V0520_W7_CUTOUT_SCC_GUARD]")),
+                ("radar:w7_cutout_track", lambda t: replace_once(t, RADAR_W7_UPDATE_OLD, RADAR_W7_UPDATE_NEW, f"[{PATCH_MARKER}_V0520_W7_CUTOUT_TRACK]")),
             ],
         ),
     ]
@@ -2333,7 +2483,7 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "openpilot/selfdrive/carrot/carrot_serv.py",
-            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(t, CSERV_UTURN_NEW, CSERV_UTURN_OLD)[0], CSERV_FORK_SPEED_NEW, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05012, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05011, CSERV_FORK_SPEED_OLD)[0], CSERV_MCAN_NEW, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0511, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0510, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05010, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0506, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05, CSERV_MCAN_OLD)[0],
+            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(t, CSERV_W6_NEW, CSERV_W6_OLD)[0], CSERV_UTURN_NEW, CSERV_UTURN_OLD)[0], CSERV_FORK_SPEED_NEW, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05012, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05011, CSERV_FORK_SPEED_OLD)[0], CSERV_MCAN_NEW, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0511, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0510, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05010, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0506, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05, CSERV_MCAN_OLD)[0],
         ),
         (
             repo / "openpilot/selfdrive/selfdrived/selfdrived.py",
@@ -2357,7 +2507,11 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "opendbc_repo/opendbc/car/hyundai/carstate.py",
-            lambda t: revert_replace(revert_replace(revert_replace(t, CARSTATE_4DC_ADDR_NEW, CARSTATE_4DC_ADDR_OLD)[0], CARSTATE_4DC_MSGS_NEW, CARSTATE_4DC_MSGS_OLD)[0], CARSTATE_4DC_INIT_NEW, CARSTATE_4DC_INIT_OLD)[0],
+            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(t, CARSTATE_ISLW_NEW, CARSTATE_ISLW_OLD)[0], CARSTATE_4DC_ADDR_NEW, CARSTATE_4DC_ADDR_OLD)[0], CARSTATE_4DC_MSGS_V0520, CARSTATE_4DC_MSGS_OLD)[0], CARSTATE_4DC_MSGS_NEW, CARSTATE_4DC_MSGS_OLD)[0], CARSTATE_4DC_INIT_NEW, CARSTATE_4DC_INIT_OLD)[0],
+        ),
+        (
+            repo / "openpilot/selfdrive/carrot/radar_motion/controller.py",
+            lambda t: revert_replace(revert_replace(t, RADAR_W7_UPDATE_NEW, RADAR_W7_UPDATE_OLD)[0], RADAR_W7_REJECT_NEW, RADAR_W7_REJECT_OLD)[0],
         ),
     ]
     for path, fn in reverts:

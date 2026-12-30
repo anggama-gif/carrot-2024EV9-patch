@@ -256,3 +256,19 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
   - 고속도로/자동차전용도로(`naviMotorway` or `vehicleNaviControlledAccessRoad`)에서 M-CAN `0x48 (ti=7)` 차단.
 - **브리지 `hb` 로깅 보강 (`ev9_mcan_bridge.py`)**:
   - 시동 OFF 전원 차단 시 `evt="close"` 미기록 대비, `hb` 및 이벤트 행에 `sync_held_count` 누적치 상시 기록.
+
+## v0.5.2.0 (2026-12-30)
+
+486세그(49개 루트) 전체 리플레이 감사 및 KovaPilot 교차 검증을 통과한 3대 주행 안정화 패치:
+
+- **W6 직각 회전 전 잔여 `dS(gas)` 감속 억제 해소 (`carrot_serv.py` Fix A+B)**:
+  - `hda_atc`/`atc`를 감속 중(`desired_speed < v_ego_kph`) 악셀 래치 분기에 편입하여 교차로 원거리 비감속 가속이 영구 래치되던 결함 제거.
+  - 교차로 100m 이내(`xTI in (1, 2)`) 악셀 페달 해제 시 잔여 `gas_override_speed` 즉시 리셋.
+  - 486세그 기준 잔여 억제 **34/34건(100%) 해소**, 운전자 능동 악셀 개입 **FP 0/126건**.
+- **`0x1FA` (`CLUSTER_SPEED_LIMIT`, ISLW) 순수 Bus 0 제한속도 폴백 (`carstate.py`)**:
+  - 일반국도·교차로 직후 `0x4A3 == 0` 공백 구간에서 Bus 0 `CLUSTER_SPEED_LIMIT.SPEED_LIMIT_1` (`0 < val < 127`)으로 자동 폴백 (M-CAN 무의존).
+  - 486세그 × M-CAN `0x4E7` 교차 검증: 공백 복구율 **97.4%(2,313/2,374초)**, 정밀도 **99.66%**.
+- **W7 정류장 이탈 버스 `mProb=0` SCC 팬텀 급정거 차단 (`radar_motion/controller.py` Strict Cut-out Guard G3+)**:
+  - `d >= 20.0m` + 코바파일럿 정지차 이중 보호 **`scc.v_lead >= 4.0 m/s`** + 직전 1.5s Bus 1 주리드 이탈(`raw |co_y| >= 1.8m & |co_dp| >= 2.0m`) + 현 물리 지지 `>= 1.75m` + 비전 clear + `not _lane_change_active(model)` 6중 조건 충족 시에만 SCC 가상 리드(`tid=0`) 배제.
+  - W7 팬텀 급정거 **17/17f(100%) 차단**, 전체 안전 이벤트 **0/840 무침해** (근거리·정지 선행차 완전 무간섭).
+- **제외 유지**: W8(M-CAN 거리 보정 — 5Hz 중앙값 `+4.7m` 정상), W4(`dcurv` 코드 보정 — 비전 정책 출력 한계).
