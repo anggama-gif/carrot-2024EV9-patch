@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.5.1.1"
+PATCH_VERSION = "v0.5.1.2"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -1601,7 +1601,7 @@ CSERV_MCAN_LEGACY_V0510 = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnIn
       pass"""
 
 
-CSERV_MCAN_NEW = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
+CSERV_MCAN_LEGACY_V0511 = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
     turn_dist = float(getattr(CS, "vehicleNaviTurnDistance", 0.0))
     display_type = int(getattr(CS, "vehicleNaviTurnDisplayType", 0))
     horizon_turn = int(getattr(CS, "vehicleNaviTurnSource", 0)) == 2
@@ -1629,6 +1629,50 @@ CSERV_MCAN_NEW = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
           horizon_turn = False
     except Exception:
       pass"""
+
+CSERV_MCAN_NEW = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
+    turn_dist = float(getattr(CS, "vehicleNaviTurnDistance", 0.0))
+    display_type = int(getattr(CS, "vehicleNaviTurnDisplayType", 0))
+    horizon_turn = int(getattr(CS, "vehicleNaviTurnSource", 0)) == 2
+    try:  # [{PATCH_MARKER}_V0512_MCAN_TBT]
+      with open("/dev/shm/ev9_mcan_tbt.json", "r", encoding="utf-8") as _mf:
+        _md = json.load(_mf)
+      _mti = int(_md.get("turn_info", -1))
+      _mdist = float(_md.get("turn_dist_m", 0.0))
+      _mdisp = int(_md.get("display_type", 0))
+      _m_hwy = bool(getattr(CS, "naviMotorway", False)) or bool(getattr(CS, "vehicleNaviControlledAccessRoad", False))
+      if _mti == 7 and _m_hwy:
+        _mti = -1
+      _gate_ok = (_md.get("gate_active") is True or (_md.get("gate_ok") is True and _mdisp == 0x11))
+      if (_md.get("alive") is True and _md.get("ql_verified") is True
+          and _gate_ok and _md.get("sync_ok") is True
+          and 0.0 <= (time.monotonic() - float(_md.get("ts_mono", -999.0))) <= 1.5
+          and _mti > 0):
+        _use_mcan = (turn_info < 0)
+        _p1_margin = 40.0 if turn_info != _mti else 200.0
+        if (not _use_mcan and _mti in (1, 2, 3, 4, 7)
+            and 0.0 <= _mdist <= 600.0
+            and (turn_dist <= 0.0 or turn_dist > (_mdist + _p1_margin))):
+          _use_mcan = True
+        if _use_mcan:
+          turn_info = _mti
+          turn_dist = _mdist
+          display_type = _mdisp
+          horizon_turn = False
+    except Exception:
+      pass"""
+
+CSERV_UTURN_OLD = '''      if atc_type in ["turn left", "turn right"] and x_dist_to_turn > start_turn_dist:
+        atc_type = "atc left" if atc_type == "turn left" else "atc right"'''
+
+CSERV_UTURN_NEW = f"""      if atc_type in ["turn left", "turn right"] and x_dist_to_turn > start_turn_dist:
+        atc_type = "atc left" if atc_type == "turn left" else "atc right"
+      if x_turn_info == 7 and not controlled_access:  # [{PATCH_MARKER}_V0512_UTURN_POCKET]
+        if 43.0 < x_dist_to_turn <= 150.0:
+          atc_type = "atc left"
+        elif 0.0 <= x_dist_to_turn <= 43.0:
+          atc_type = "turn left"
+"""[:-1]
 
 CSERV_FORK_SPEED_OLD = """    road_speed = self.nRoadLimitSpeed
     fork_speed = road_speed
@@ -1724,9 +1768,11 @@ def apply_cserv_fork_speed(text: str) -> tuple[str, str]:
 
 
 def apply_cserv_mcan(text: str) -> tuple[str, str]:
-    marker = f"[{PATCH_MARKER}_V0511_MCAN_TBT]"
+    marker = f"[{PATCH_MARKER}_V0512_MCAN_TBT]"
     if marker in text:
         return text, "already"
+    if CSERV_MCAN_LEGACY_V0511 in text:
+        return text.replace(CSERV_MCAN_LEGACY_V0511, CSERV_MCAN_NEW, 1), "applied"
     if CSERV_MCAN_LEGACY_V0510 in text:
         return text.replace(CSERV_MCAN_LEGACY_V0510, CSERV_MCAN_NEW, 1), "applied"
     if CSERV_MCAN_LEGACY_V05010 in text:
@@ -1736,6 +1782,186 @@ def apply_cserv_mcan(text: str) -> tuple[str, str]:
     if CSERV_MCAN_LEGACY_V05 in text:
         return text.replace(CSERV_MCAN_LEGACY_V05, CSERV_MCAN_NEW, 1), "applied"
     return replace_once(text, CSERV_MCAN_OLD, CSERV_MCAN_NEW, marker)
+
+
+# ---------------------------------------------------------------------------
+# 6. EV9 v0.5.1.2 W2 Consecutive Opposite-Turn Blinker + Bus 0 0x4DC Ramp
+# ---------------------------------------------------------------------------
+SD_DIRECT_TURN_OLD = '        elif "turn" in atc_type and "turn" not in self.atc_type_last:   # fork left/right -> turn left/right'
+SD_DIRECT_TURN_NEW = f'        elif atc_type in ("turn left", "turn right"):   # [{PATCH_MARKER}_V0512_DIRECT_TURN] allow direct turn left <-> turn right'
+
+BSRC_LAMPS_OLD = "                              pressed=getattr(cs, 'steeringPressed', False), torque=getattr(cs, 'steeringTorque', 0.))"
+BSRC_LAMPS_NEW = (
+    "                              pressed=getattr(cs, 'steeringPressed', False), torque=getattr(cs, 'steeringTorque', 0.),\n"
+    f"                              lamps_dark=not (cs.leftBlinker or cs.rightBlinker))  # [{PATCH_MARKER}_V0512_LAMPS_DARK]"
+)
+
+BPOL_LAMPS_OLD = """  def update(self, now, mode, valid, cue, direction, atc_type, desire, lane=None, *, speed=0., angle=0., heading=0., distance=None, position=None, target=None,
+             travel=None, use_travel=False, pressed=False, torque=0.):
+    if use_travel:
+      result = self.journey.update(now, mode, valid, cue, direction, atc_type,
+        travel=travel, distance=distance, speed=speed, angle=angle, heading=heading,
+        pressed=pressed, torque=torque, target=target)"""
+
+BPOL_LAMPS_NEW = f"""  def update(self, now, mode, valid, cue, direction, atc_type, desire, lane=None, *, speed=0., angle=0., heading=0., distance=None, position=None, target=None,
+             travel=None, use_travel=False, pressed=False, torque=0., lamps_dark=True):  # [{PATCH_MARKER}_V0512_LAMPS_DARK]
+    if use_travel:
+      result = self.journey.update(now, mode, valid, cue, direction, atc_type,
+        travel=travel, distance=distance, speed=speed, angle=angle, heading=heading,
+        pressed=pressed, torque=torque, target=target, lamps_dark=lamps_dark)"""
+
+BTJ_INIT_OLD = """class TurnJourney:
+  def __init__(self):
+    self.cue = None
+    self.mode = None
+    self.active = None
+    self.pending = None
+    self.reason = 'idle'
+    self.cancelled_until = 0."""
+
+BTJ_INIT_NEW = f"""PENDING_LAMP_WAIT_S = 3.5  # [{PATCH_MARKER}_V0512_PENDING_WAIT] EV9 BCM afterglow wait cap
+
+class TurnJourney:
+  def __init__(self):
+    self.cue = None
+    self.mode = None
+    self.active = None
+    self.pending = None
+    self.pending_wait_since = None
+    self.reason = 'idle'
+    self.cancelled_until = 0."""
+
+BTJ_UPD_OLD = """  def update(self, now, mode, valid, cue, direction, atc_type, *, travel, distance, speed, angle,
+             heading, pressed, torque, target=None, cancelled=False):
+    previous, self.cue = self.cue, cue
+    changed, self.mode = self.mode != mode, mode
+    if (not valid or not mode or changed or travel is None or heading is None or cancelled or
+        not all(math.isfinite(v) for v in (now, cue, speed, angle, heading, torque, travel[1]))):
+      self.active, self.pending, self.reason = None, None, 'inputs'
+      return None
+    fresh = (previous is not None and cue != previous and 0 <= now-cue < .35 and
+             direction in ('left', 'right') and atc_type == 'turn '+direction and
+             distance is not None and math.isfinite(distance) and 0 <= distance <= 250 and
+             now >= self.cancelled_until)
+    if fresh:
+      if self.active is None:
+        self.start(now, direction, distance, travel, heading, target)
+      else:
+        a = self.active
+        next_turn = travel[1]+distance
+        same_target = (a['target'] is not None and target is not None and a['target'] == target)
+        # Repeated audio for the same approach must not keep pushing the end away.
+        if not same_target and next_turn > a['turn']+10:
+          # Preserve a separate next cue, including consecutive same-side turns.
+          # Returning the wheel completes this turn, then hands over without
+          # replaying a tap for a same-direction continuation.
+          self.pending = (direction, next_turn, target)"""
+
+BTJ_UPD_NEW = f"""  def update(self, now, mode, valid, cue, direction, atc_type, *, travel, distance, speed, angle,
+             heading, pressed, torque, target=None, cancelled=False, lamps_dark=True):  # [{PATCH_MARKER}_V0512_WAIT_LAMP_DARK]
+    previous, self.cue = self.cue, cue
+    changed, self.mode = self.mode != mode, mode
+    if (not valid or not mode or changed or travel is None or heading is None or cancelled or
+        not all(math.isfinite(v) for v in (now, cue, speed, angle, heading, torque, travel[1]))):
+      self.active, self.pending, self.pending_wait_since, self.reason = None, None, None, 'inputs'
+      return None
+    fresh = (previous is not None and cue != previous and 0 <= now-cue < .35 and
+             direction in ('left', 'right') and atc_type == 'turn '+direction and
+             distance is not None and math.isfinite(distance) and 0 <= distance <= 250 and
+             now >= self.cancelled_until)
+    if fresh:
+      if self.active is None and lamps_dark:
+        self.start(now, direction, distance, travel, heading, target)
+        self.pending_wait_since = None
+      elif self.active is None:
+        self.pending = (direction, travel[1]+distance, target)
+        self.pending_wait_since = now
+      else:
+        a = self.active
+        next_turn = travel[1]+distance
+        same_target = (a['target'] is not None and target is not None and a['target'] == target)
+        # Repeated audio for the same approach must not keep pushing the end away.
+        if not same_target and next_turn > a['turn']+10:
+          # Preserve a separate next cue, including consecutive same-side turns.
+          # Returning the wheel completes this turn, then hands over without
+          # replaying a tap for a same-direction continuation.
+          self.pending = (direction, next_turn, target)
+          self.pending_wait_since = None
+    if self.active is None and self.pending is not None:
+      next_direction, next_turn, next_target = self.pending
+      if self.pending_wait_since is None:
+        self.pending_wait_since = now
+      rem = next_turn - travel[1]
+      if (now - self.pending_wait_since > PENDING_LAMP_WAIT_S or
+          atc_type != 'turn ' + next_direction or now < self.cancelled_until or not (-30 < rem <= 250)):
+        self.pending, self.pending_wait_since, self.reason = None, None, 'pending_expired'
+      elif lamps_dark:
+        self.pending, self.pending_wait_since = None, None
+        self.start(now, next_direction, rem, travel, heading, next_target)
+      else:
+        self.reason = 'waiting_lamp_dark'
+        return None"""
+
+BTJ_RET_OLD = """    if returned or expired:
+      self.active, self.reason = None, 'completed'
+      if self.pending:
+        next_direction, next_turn, next_target = self.pending
+        self.pending = None
+        if -30 < next_turn-travel[1] <= 250:
+          self.start(now, next_direction, next_turn-travel[1], travel, heading, next_target)"""
+
+BTJ_RET_NEW = f"""    if returned or expired:  # [{PATCH_MARKER}_V0512_RET_LAMP_DARK]
+      self.active, self.reason = None, 'completed'
+      if self.pending:
+        next_direction, next_turn, next_target = self.pending
+        rem = next_turn - travel[1]
+        if -30 < rem <= 250 and atc_type == 'turn ' + next_direction:
+          if lamps_dark:
+            self.pending, self.pending_wait_since = None, None
+            self.start(now, next_direction, rem, travel, heading, next_target)
+          else:
+            self.pending_wait_since = now
+            self.reason = 'waiting_lamp_dark'
+        else:
+          self.pending, self.pending_wait_since = None, None"""
+
+CARSTATE_4DC_INIT_OLD = """    if CP.carFingerprint == CAR.GENESIS_GV80_PE:
+      self.navi_ramp_msg = LEGACY_NAVI_RAMP_4DC_MSG"""
+CARSTATE_4DC_INIT_NEW = f"""    if CP.carFingerprint in (CAR.GENESIS_GV80_PE, CAR.KIA_EV9):  # [{PATCH_MARKER}_V0512_4DC_INIT]
+      self.navi_ramp_msg = LEGACY_NAVI_RAMP_4DC_MSG"""
+
+CARSTATE_4DC_MSGS_OLD = """      if CP.carFingerprint == CAR.GENESIS_GV80_PE:
+        msgs.append((LEGACY_NAVI_RAMP_4DC_MSG, math.nan))
+        alt_msgs.append((CANFD_NAVI_STATUS_MSG, math.nan))"""
+CARSTATE_4DC_MSGS_NEW = f"""      if CP.carFingerprint == CAR.GENESIS_GV80_PE:
+        msgs.append((LEGACY_NAVI_RAMP_4DC_MSG, math.nan))
+        alt_msgs.append((CANFD_NAVI_STATUS_MSG, math.nan))
+      elif CP.carFingerprint == CAR.KIA_EV9:  # [{PATCH_MARKER}_V0512_4DC_MSGS]
+        msgs.append((LEGACY_NAVI_RAMP_4DC_MSG, math.nan))"""
+
+CARSTATE_4DC_ADDR_OLD = """    if CP.carFingerprint == CAR.GENESIS_GV80_PE:
+      nav_addresses += (0x4DC,)"""
+CARSTATE_4DC_ADDR_NEW = f"""    if CP.carFingerprint in (CAR.GENESIS_GV80_PE, CAR.KIA_EV9):  # [{PATCH_MARKER}_V0512_4DC_ADDR]
+      nav_addresses += (0x4DC,)"""
+
+DBC_4DC_BLOCK = """
+BO_ 1244 NEW_MSG_4DC: 8 XXX
+ SG_ PROSHORT_OFFSET : 0|13@1+ (1,0) [0|8191] "m" XXX
+ SG_ PROSHORT_PATH_INDEX : 13|6@1+ (1,0) [0|63] "" XXX
+ SG_ PROSHORT_CYCLIC_COUNTER : 19|2@1+ (1,0) [0|3] "" XXX
+ SG_ PROSHORT_ACCURACY : 21|2@1+ (1,0) [0|3] "" XXX
+ SG_ PROSHORT_DISTANCE : 23|10@1+ (1,0) [0|1023] "" XXX
+ SG_ PROSHORT_VALUE_0 : 33|10@1+ (1,0) [0|1023] "" XXX
+ SG_ PROSHORT_VALUE_1 : 43|10@1+ (1,0) [0|1023] "" XXX
+ SG_ PROSHORT_PROFILE_TYPE : 53|5@1+ (1,0) [0|31] "" XXX
+"""
+
+
+def apply_dbc_4dc(text: str) -> tuple[str, str]:
+    if "BO_ 1244 NEW_MSG_4DC:" in text:
+        return text, "already"
+    sep = "" if text.endswith("\n") else "\n"
+    return text + sep + DBC_4DC_BLOCK, "applied"
 
 def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
     return [
@@ -1835,6 +2061,47 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
             [
                 ("mcan:carrot_serv_tbt", apply_cserv_mcan),
                 ("mcan:carrot_serv_fork_speed", apply_cserv_fork_speed),
+                ("mcan:carrot_serv_uturn_pocket", lambda t: replace_once(t, CSERV_UTURN_OLD, CSERV_UTURN_NEW, f"[{PATCH_MARKER}_V0512_UTURN_POCKET]")),
+            ],
+        ),
+        (
+            repo / "openpilot/selfdrive/selfdrived/selfdrived.py",
+            [
+                ("blinker:direct_turn", lambda t: replace_once(t, SD_DIRECT_TURN_OLD, SD_DIRECT_TURN_NEW, f"[{PATCH_MARKER}_V0512_DIRECT_TURN]")),
+            ],
+        ),
+        (
+            repo / "tools/jetlink/blink_source.py",
+            [
+                ("blinker:source_lamps_dark", lambda t: replace_once(t, BSRC_LAMPS_OLD, BSRC_LAMPS_NEW, f"[{PATCH_MARKER}_V0512_LAMPS_DARK]")),
+            ],
+        ),
+        (
+            repo / "tools/jetlink/blink_policy.py",
+            [
+                ("blinker:policy_lamps_dark", lambda t: replace_once(t, BPOL_LAMPS_OLD, BPOL_LAMPS_NEW, f"[{PATCH_MARKER}_V0512_LAMPS_DARK]")),
+            ],
+        ),
+        (
+            repo / "tools/jetlink/blink_turn_journey.py",
+            [
+                ("blinker:journey_init", lambda t: replace_once(t, BTJ_INIT_OLD, BTJ_INIT_NEW, f"[{PATCH_MARKER}_V0512_PENDING_WAIT]")),
+                ("blinker:journey_wait", lambda t: replace_once(t, BTJ_UPD_OLD, BTJ_UPD_NEW, f"[{PATCH_MARKER}_V0512_WAIT_LAMP_DARK]")),
+                ("blinker:journey_ret", lambda t: replace_once(t, BTJ_RET_OLD, BTJ_RET_NEW, f"[{PATCH_MARKER}_V0512_RET_LAMP_DARK]")),
+            ],
+        ),
+        (
+            repo / "opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc",
+            [
+                ("navi:dbc_4dc", apply_dbc_4dc),
+            ],
+        ),
+        (
+            repo / "opendbc_repo/opendbc/car/hyundai/carstate.py",
+            [
+                ("navi:carstate_4dc_init", lambda t: replace_once(t, CARSTATE_4DC_INIT_OLD, CARSTATE_4DC_INIT_NEW, f"[{PATCH_MARKER}_V0512_4DC_INIT]")),
+                ("navi:carstate_4dc_msgs", lambda t: replace_once(t, CARSTATE_4DC_MSGS_OLD, CARSTATE_4DC_MSGS_NEW, f"[{PATCH_MARKER}_V0512_4DC_MSGS]")),
+                ("navi:carstate_4dc_addr", lambda t: replace_once(t, CARSTATE_4DC_ADDR_OLD, CARSTATE_4DC_ADDR_NEW, f"[{PATCH_MARKER}_V0512_4DC_ADDR]")),
             ],
         ),
     ]
@@ -2066,7 +2333,31 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "openpilot/selfdrive/carrot/carrot_serv.py",
-            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(t, CSERV_FORK_SPEED_NEW, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05012, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05011, CSERV_FORK_SPEED_OLD)[0], CSERV_MCAN_NEW, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0510, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05010, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0506, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05, CSERV_MCAN_OLD)[0],
+            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(t, CSERV_UTURN_NEW, CSERV_UTURN_OLD)[0], CSERV_FORK_SPEED_NEW, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05012, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05011, CSERV_FORK_SPEED_OLD)[0], CSERV_MCAN_NEW, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0511, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0510, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05010, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0506, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05, CSERV_MCAN_OLD)[0],
+        ),
+        (
+            repo / "openpilot/selfdrive/selfdrived/selfdrived.py",
+            lambda t: revert_replace(t, SD_DIRECT_TURN_NEW, SD_DIRECT_TURN_OLD)[0],
+        ),
+        (
+            repo / "tools/jetlink/blink_source.py",
+            lambda t: revert_replace(t, BSRC_LAMPS_NEW, BSRC_LAMPS_OLD)[0],
+        ),
+        (
+            repo / "tools/jetlink/blink_policy.py",
+            lambda t: revert_replace(t, BPOL_LAMPS_NEW, BPOL_LAMPS_OLD)[0],
+        ),
+        (
+            repo / "tools/jetlink/blink_turn_journey.py",
+            lambda t: revert_replace(revert_replace(revert_replace(t, BTJ_RET_NEW, BTJ_RET_OLD)[0], BTJ_UPD_NEW, BTJ_UPD_OLD)[0], BTJ_INIT_NEW, BTJ_INIT_OLD)[0],
+        ),
+        (
+            repo / "opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc",
+            lambda t: t.replace(DBC_4DC_BLOCK, ""),
+        ),
+        (
+            repo / "opendbc_repo/opendbc/car/hyundai/carstate.py",
+            lambda t: revert_replace(revert_replace(revert_replace(t, CARSTATE_4DC_ADDR_NEW, CARSTATE_4DC_ADDR_OLD)[0], CARSTATE_4DC_MSGS_NEW, CARSTATE_4DC_MSGS_OLD)[0], CARSTATE_4DC_INIT_NEW, CARSTATE_4DC_INIT_OLD)[0],
         ),
     ]
     for path, fn in reverts:

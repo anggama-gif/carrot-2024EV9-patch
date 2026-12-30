@@ -28,7 +28,7 @@ import termios
 import time
 import tty
 
-BRIDGE_VERSION = "v0.5.1.1"
+BRIDGE_VERSION = "v0.5.1.2"
 ALLOWED_USB_IDS = (("ad50", "60c4"),)
 REQUIRED_FW_SUBSTR = b"carrot-b1-slcan-2"
 IPC_PATH = Path("/dev/shm/ev9_mcan_tbt.json")
@@ -664,6 +664,7 @@ class MCanEventLogger:
         "gate": 1 if gate else 0,
         "sync": 1 if sync else 0,
         "sync_held": 1 if payload.get("sync_held") else 0,
+        "sync_held_count": int(payload.get("sync_held_count", 0)),
         "disp": disp,
         "az": az,
         "cam": cam,
