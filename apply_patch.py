@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.5.1.0"
+PATCH_VERSION = "v0.5.1.1"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -1512,7 +1512,7 @@ CSERV_MCAN_LEGACY_V05010 = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnI
     except Exception:
       pass"""
 
-CSERV_MCAN_NEW = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
+CSERV_MCAN_LEGACY_V0510 = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
     turn_dist = float(getattr(CS, "vehicleNaviTurnDistance", 0.0))
     display_type = int(getattr(CS, "vehicleNaviTurnDisplayType", 0))
     horizon_turn = int(getattr(CS, "vehicleNaviTurnSource", 0)) == 2
@@ -1601,6 +1601,35 @@ CSERV_MCAN_NEW = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
       pass"""
 
 
+CSERV_MCAN_NEW = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
+    turn_dist = float(getattr(CS, "vehicleNaviTurnDistance", 0.0))
+    display_type = int(getattr(CS, "vehicleNaviTurnDisplayType", 0))
+    horizon_turn = int(getattr(CS, "vehicleNaviTurnSource", 0)) == 2
+    try:  # [{PATCH_MARKER}_V0511_MCAN_TBT]
+      with open("/dev/shm/ev9_mcan_tbt.json", "r", encoding="utf-8") as _mf:
+        _md = json.load(_mf)
+      _mti = int(_md.get("turn_info", -1))
+      _mdist = float(_md.get("turn_dist_m", 0.0))
+      _mdisp = int(_md.get("display_type", 0))
+      _gate_ok = (_md.get("gate_active") is True or (_md.get("gate_ok") is True and _mdisp == 0x11))
+      if (_md.get("alive") is True and _md.get("ql_verified") is True
+          and _gate_ok and _md.get("sync_ok") is True
+          and 0.0 <= (time.monotonic() - float(_md.get("ts_mono", -999.0))) <= 1.5
+          and _mti > 0):
+        _use_mcan = (turn_info < 0)
+        _p1_margin = 40.0 if turn_info != _mti else 200.0
+        if (not _use_mcan and _mti in (1, 2, 3, 4, 7)
+            and 0.0 <= _mdist <= 600.0
+            and (turn_dist <= 0.0 or turn_dist > (_mdist + _p1_margin))):
+          _use_mcan = True
+        if _use_mcan:
+          turn_info = _mti
+          turn_dist = _mdist
+          display_type = _mdisp
+          horizon_turn = False
+    except Exception:
+      pass"""
+
 CSERV_FORK_SPEED_OLD = """    road_speed = self.nRoadLimitSpeed
     fork_speed = road_speed
     controlled_access = highway if controlled_access is None else (controlled_access or highway)"""
@@ -1628,7 +1657,7 @@ CSERV_FORK_SPEED_LEGACY_V05011 = f"""    road_speed = self.nRoadLimitSpeed
       except Exception:
         pass"""
 
-CSERV_FORK_SPEED_NEW = f"""    road_speed = self.nRoadLimitSpeed
+CSERV_FORK_SPEED_LEGACY_V05012 = f"""    road_speed = self.nRoadLimitSpeed
     fork_speed = road_speed
     controlled_access = highway if controlled_access is None else (controlled_access or highway)
     if not controlled_access and x_turn_info in (3, 4):  # [{PATCH_MARKER}_V05012_FORK_SPEED]
@@ -1654,20 +1683,52 @@ CSERV_FORK_SPEED_NEW = f"""    road_speed = self.nRoadLimitSpeed
       elif fork_speed >= 70.0:
         fork_speed = min(fork_speed, 60.0)"""
 
+CSERV_FORK_SPEED_NEW = f"""    road_speed = self.nRoadLimitSpeed
+    fork_speed = road_speed
+    controlled_access = highway if controlled_access is None else (controlled_access or highway)
+    if not controlled_access and x_turn_info in (3, 4):  # [{PATCH_MARKER}_V0511_FORK_SPEED]
+      if 0.0 < fork_speed < 55.0:
+        try:
+          _ev9_protected = False
+          _ev9_mcan_lim = 0.0
+          with open("/dev/shm/ev9_mcan_tbt.json", "r", encoding="utf-8") as _mf:
+            _md = json.load(_mf)
+          if (_md.get("alive") is True and _md.get("ql_verified") is True
+              and 0.0 <= (time.monotonic() - float(_md.get("ts_mono", -999.0))) <= 1.5):
+            _ev9_cam = str(_md.get("cam_type", "0x00")).upper()
+            if _ev9_cam in ("0X10", "0X20", "0X30", "0X50", "0X60", "0XB0"):
+              _ev9_protected = True
+            _ev9_mcan_lim = float(_md.get("spd_limit", 0) or 0)
+          if not _ev9_protected:
+            _ev9_floor = min(_ev9_mcan_lim, 60.0) if _ev9_mcan_lim > fork_speed else fork_speed
+            if v_ego_kph >= 50.0:
+              _ev9_floor = max(_ev9_floor, 55.0)
+            elif v_ego_kph >= 45.0:
+              _ev9_floor = max(_ev9_floor, min(v_ego_kph * 0.8, 50.0))
+            fork_speed = max(fork_speed, _ev9_floor)
+        except Exception:
+          pass
+      elif fork_speed >= 70.0:
+        fork_speed = min(fork_speed, 60.0)"""
+
 
 def apply_cserv_fork_speed(text: str) -> tuple[str, str]:
-    marker = f"[{PATCH_MARKER}_V05012_FORK_SPEED]"
+    marker = f"[{PATCH_MARKER}_V0511_FORK_SPEED]"
     if marker in text:
         return text, "already"
+    if CSERV_FORK_SPEED_LEGACY_V05012 in text:
+        return text.replace(CSERV_FORK_SPEED_LEGACY_V05012, CSERV_FORK_SPEED_NEW, 1), "applied"
     if CSERV_FORK_SPEED_LEGACY_V05011 in text:
         return text.replace(CSERV_FORK_SPEED_LEGACY_V05011, CSERV_FORK_SPEED_NEW, 1), "applied"
     return replace_once(text, CSERV_FORK_SPEED_OLD, CSERV_FORK_SPEED_NEW, marker)
 
 
 def apply_cserv_mcan(text: str) -> tuple[str, str]:
-    marker = f"[{PATCH_MARKER}_V0510_MCAN_TBT]"
+    marker = f"[{PATCH_MARKER}_V0511_MCAN_TBT]"
     if marker in text:
         return text, "already"
+    if CSERV_MCAN_LEGACY_V0510 in text:
+        return text.replace(CSERV_MCAN_LEGACY_V0510, CSERV_MCAN_NEW, 1), "applied"
     if CSERV_MCAN_LEGACY_V05010 in text:
         return text.replace(CSERV_MCAN_LEGACY_V05010, CSERV_MCAN_NEW, 1), "applied"
     if CSERV_MCAN_LEGACY_V0506 in text:
@@ -2005,7 +2066,7 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "openpilot/selfdrive/carrot/carrot_serv.py",
-            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(t, CSERV_FORK_SPEED_NEW, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05011, CSERV_FORK_SPEED_OLD)[0], CSERV_MCAN_NEW, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05010, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0506, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05, CSERV_MCAN_OLD)[0],
+            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(t, CSERV_FORK_SPEED_NEW, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05012, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05011, CSERV_FORK_SPEED_OLD)[0], CSERV_MCAN_NEW, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0510, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05010, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0506, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05, CSERV_MCAN_OLD)[0],
         ),
     ]
     for path, fn in reverts:

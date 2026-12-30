@@ -232,3 +232,14 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - **합류차선 확장 시그니처 로그 전용 감지기 추가 (`apply_patch.py` → `carrot_serv.py`, 제어 영향 0%)**:
   - 전체 누적 386세그먼트(6.08시간) 마스터 감사에서 8/8 적중·오탐 0건으로 검증된 확장 합류 시그니처(`strict_3way` / `ext_hwy`: `vehicleNaviLaneCount 1→2+` · 도로등급 `LC` 전환 `2→1/2→0/0→2` · `leftLaneLine == 10` 백색 점선 개방)를 **제어 변수 일체 무변경, 로그 전용**으로 `/data/ev9_mcan_logs/merge_detect_YYYYMMDD.jsonl`에 기록 (5초 쿨다운, 일 1 MiB 상한, 예외 격리).
   - `v0.5.0.12 → v0.5.1.0` 자동 업그레이드 및 `--revert` 100% 바이트 단위 원복 지원.
+
+## v0.5.1.1 (2026-12-30)
+- **유턴(`0x48 → ti=7`) P1 근접 선점 누락 수정 (`apply_patch.py` → `carrot_serv.py`)**:
+  - 2026-12-30 오전 실주행(`09:19`, `09:25`)에서 M-CAN 유턴 진입 직후 C-CAN 원거리 회전(`136m`, `508m`)에 덮어쓰이던 원인 수정 (`_mti in (1, 2, 3, 4)` → `(1, 2, 3, 4, 7)`).
+- **일반도로 분기 비보호구역 하한 `55 km/h` 상향 (`apply_patch.py` → `carrot_serv.py`)**:
+  - `not controlled_access`, `ti in (3, 4)`에서 `0x4E7` 보호구역(`0x10/20/30/50/60/B0`)이 아니고 `v_ego >= 50 km/h`일 때, `mcLim=40` 등 낮은 제한속도로 `43 km/h`대 과감속하던 현상을 해소해 하한 `55 km/h` 보장 (`60 km/h` 상한 및 비전 커브 `vturn` 유지).
+- **`sync_held_count` 누적 카운터 추가 (`ev9_mcan_bridge.py`)**:
+  - 0.2초 거리 갱신 `sync=0` 글리치 방어 누적 횟수를 IPC 스냅샷 및 주행 종료 JSONL(`evt="close"`)에 직접 기록.
+- **구 `merge_detect` 정리 & 합류 자동화 백로그 추적**:
+  - EV4 전용 `CS.vehicleNaviLaneCount` 기반 미동작 로거 코드를 `carrot_serv.py`에서 깔끔히 제거.
+  - 합류 자동화(`0x4A3 LinkClass + 0x161 LL=6`, 현재 누적 **9/20건 · 오탐 0건 · 0.0초 동시 반응**)는 `rlog` 표본 20건·오탐 0건 달성 시 안전 가드와 함께 정식 단계적 반영 예정.

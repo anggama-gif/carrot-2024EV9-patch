@@ -28,7 +28,7 @@ import termios
 import time
 import tty
 
-BRIDGE_VERSION = "v0.5.1.0"
+BRIDGE_VERSION = "v0.5.1.1"
 ALLOWED_USB_IDS = (("ad50", "60c4"),)
 REQUIRED_FW_SUBSTR = b"carrot-b1-slcan-2"
 IPC_PATH = Path("/dev/shm/ev9_mcan_tbt.json")
@@ -269,6 +269,8 @@ class MCanDecoder:
     self._hold_turn_dist_m = 0.0
     self._hold_display_type = 0
     self._hold_ts = 0.0
+    self._sync_held_active = False
+    self.sync_held_count = 0
 
   def _clear_sync_hold(self) -> None:
     self._hold_icon = 0
@@ -433,11 +435,17 @@ class MCanDecoder:
       turn_dist_m = self._hold_turn_dist_m
       display_type = self._hold_display_type
       sync_held = True
+      if not self._sync_held_active:
+        self.sync_held_count += 1
+        self._sync_held_active = True
     else:
       self._clear_sync_hold()
       turn_info = -1
       turn_dist_m = 0.0
       display_type = 0
+
+    if not sync_held:
+      self._sync_held_active = False
 
     return {
       "gate_active": gate_fresh,
@@ -445,6 +453,7 @@ class MCanDecoder:
       "sync_ok": sync_ok or sync_held,
       "sync_raw_ok": sync_ok,
       "sync_held": sync_held,
+      "sync_held_count": self.sync_held_count,
       "turn_info": turn_info,
       "turn_dist_m": turn_dist_m,
       "display_type": display_type,
@@ -685,6 +694,7 @@ class MCanEventLogger:
         "cel": qc["cel"] if qc else 0,
         "frames": decoder.total_frames if decoder is not None else 0,
         "raw_frames": decoder.raw_total_frames if decoder is not None else 0,
+        "sync_held_count": decoder.sync_held_count if decoder is not None else 0,
       })
     except Exception:
       pass
@@ -899,6 +909,7 @@ def build_ipc_payload(
     "sync_ok": False,
     "sync_raw_ok": False,
     "sync_held": False,
+    "sync_held_count": 0,
     "turn_info": -1,
     "turn_dist_m": 0.0,
     "display_type": 0,
