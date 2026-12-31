@@ -283,7 +283,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
   - 누적 **EV9 501세그 전수 안전 검증**: 안전 이벤트 침해 **`0 / 844` (`0 / 28 tid==0`) 100% PASS**. `09:37` 후반 감속 심화 구간(`19/31f`) 및 `09:39` Phase B 잔상(`9/15f`) 차단 (Phase A 실차 급감속 `aT=-3.27` 100% 보존).
 - **참고 (실차 검증 통과)**: `0x1FA` ISLW Bus 0 폴백 실차 복구율 `90.4%`·정밀도 `99.55%`, 합류 자동화 누적 **`10/10 TP · 0 FP`**, `0x162` 사이드 셀 EV9 실수신 `99.0~99.8%` 확인.
 
-## v0.5.2.4 (2026-12-31)
+## v0.5.2.2 (2026-12-31)
 
 `v0.5.2.1` 2~4차 실차 주행(누적 590 유효 EV9 세그먼트) 오프라인 검증 기반 4대 개선:
 
@@ -301,7 +301,9 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 - **제외 확정**: P3 (`0x4E7 0xB0` 과속방지턱 — 1,194건 중 `0x641` 거리 0건 0.00%, 주차 중 40분 고착으로 HOLD).
 
 
-### `v0.5.2.4` (2026-12-31) — 596세그 검증 완료: Q2 연속 반대방향 회전 락아웃 단축 + Q3 스쿨존 거리 비례 램프 감속
+## v0.5.2.3 (2026-12-31)
+
+누적 596세그 오프라인 검증 완료 — Q2 연속 반대방향 회전 락아웃 단축 + Q3 스쿨존 거리 비례 램프 감속:
 - **Q2 (`desire_helper.py`)**: 순정내비 연속 반대방향 회전 시 10초 `turn_disable_count` 락아웃으로 조향이 막히던 문제(`15:35` 좌회전 7초 뒤 우회전 6.5초 미조향) 해소.
   - 반대방향 ATC 회전(`turn left`/`turn right`) + 경과 `>= 3.0s` + 조향각 `|steeringAngleDeg| < 45°` 충족 시 락아웃 즉시 해제(해제와 동시에 카운터 초기화로 회전 중 재잠금 방지). 동일 방향은 기존 `10.0s` 락아웃 유지.
   - 596세그 전수 검증: 반대방향 연속 회전 **9/9건 100% 복구 · 오탐(FP) 0건** (`14:44` `-51.0°` 안전 보류 후 `<45°` 해제, 초근접 `14:50`/`15:47` 포함).
@@ -309,3 +311,9 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
   - `50.0 < CS.speedLimitDistance <= 250.0` 구간에 `calculate_current_speed(lmD, 30, autoNaviSpeedCtrlEnd, autoNaviSpeedDecelRate)` 거리 비례 램프 감속 적용, 그 외(`<= 50m`, `<= 0m`, `> 250m` 원거리 카메라 혼입) 즉시 `30 km/h` 고정.
   - 596세그 스쿨존 5/5건 단조감소(역점프 0건) · 진입(`<=20m`) 과속 **0/5건**.
 - **보류/제외**: Q1 (`SideState` 1.0s 대기 단축 — `edge_available`이 이미 `+0.34s` 개방, 큐 단축 효과 `0.00s` 및 `ExistCounter` 단축 시 FP 1~2건으로 **HOLD**), Q4 (`LongPitch` — GM 전용, EV9 완전 NO-OP으로 **영구 제외**).
+
+## v0.5.2.4 (2026-12-31)
+
+당근웹 `[패치 pull]` 완료 시 재부팅 확인 팝업 및 원클릭 재부팅 추가 (`v0.5.2.3` 주행·제어 로직 동일):
+- **`patch_pull.js` (`apply_patch.py`)**: `[패치 pull]` 성공(`ok === true`) 직후 당근파일럿 기본 `git pull`과 동일한 `appConfirm("지금 재부팅할까요?", { title: "재부팅" })` 모달 표시.
+  - `[확인]` 클릭 시 `runTool("reboot")` (폴백 `POST /api/tools/start {"action": "reboot"}`) 호출로 Comma 4 즉시 재부팅, `[취소]` 클릭 시 재부팅 없이 닫힘. 패치 실패 시에는 팝업 미표시.
