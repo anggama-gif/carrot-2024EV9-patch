@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.5.2.3"
+PATCH_VERSION = "v0.5.2.4"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -214,6 +214,25 @@ PATCH_PULL_JS = f"""// [{PATCH_MARKER}] Separate Patch Git Pull UI button handle
               window.showAppToast(msg);
             }} else {{
               alert(msg + (log ? "\\n\\n" + log.slice(-600) : ""));
+            }}
+            if (ok) {{
+              const uiLang = (typeof window.LANG !== "undefined" && window.UI_STRINGS && window.UI_STRINGS[window.LANG]) ? window.UI_STRINGS[window.LANG] : null;
+              const rebootPrompt = (uiLang && uiLang.confirm_reboot) || "지금 재부팅할까요?";
+              const rebootTitle = (uiLang && uiLang.reboot) || "재부팅";
+              const doReboot = (typeof window.appConfirm === "function")
+                ? await window.appConfirm(rebootPrompt, {{ title: rebootTitle }})
+                : window.confirm(rebootPrompt);
+              if (doReboot) {{
+                if (typeof window.runTool === "function") {{
+                  await window.runTool("reboot");
+                }} else {{
+                  await fetch("/api/tools/start", {{
+                    method: "POST",
+                    headers: {{ "Content-Type": "application/json" }},
+                    body: JSON.stringify({{ action: "reboot" }}),
+                  }});
+                }}
+              }}
             }}
             break;
           }}
