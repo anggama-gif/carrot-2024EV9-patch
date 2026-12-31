@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.5.2.1"
+PATCH_VERSION = "v0.5.2.2"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -1630,7 +1630,7 @@ CSERV_MCAN_LEGACY_V0511 = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnIn
     except Exception:
       pass"""
 
-CSERV_MCAN_NEW = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
+CSERV_MCAN_LEGACY_V0512 = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
     turn_dist = float(getattr(CS, "vehicleNaviTurnDistance", 0.0))
     display_type = int(getattr(CS, "vehicleNaviTurnDisplayType", 0))
     horizon_turn = int(getattr(CS, "vehicleNaviTurnSource", 0)) == 2
@@ -1659,6 +1659,78 @@ CSERV_MCAN_NEW = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
           turn_dist = _mdist
           display_type = _mdisp
           horizon_turn = False
+    except Exception:
+      pass"""
+
+CSERV_MCAN_NEW = f"""    turn_info = int(getattr(CS, "vehicleNaviTurnInfo", -1))
+    turn_dist = float(getattr(CS, "vehicleNaviTurnDistance", 0.0))
+    display_type = int(getattr(CS, "vehicleNaviTurnDisplayType", 0))
+    horizon_turn = int(getattr(CS, "vehicleNaviTurnSource", 0)) == 2
+    try:  # [{PATCH_MARKER}_V0522_MCAN_TBT]
+      with open("/dev/shm/ev9_mcan_tbt.json", "r", encoding="utf-8") as _mf:
+        _md = json.load(_mf)
+      _now_m = time.monotonic()
+      _m_fresh = (_md.get("alive") is True and _md.get("ql_verified") is True
+                  and _md.get("sync_ok") is True
+                  and 0.0 <= (_now_m - float(_md.get("ts_mono", -999.0))) <= 1.5)
+      if _m_fresh:
+        _mti = int(_md.get("turn_info", -1))
+        _mdist = float(_md.get("turn_dist_m", 0.0))
+        _mdisp = int(_md.get("display_type", 0))
+        _m_hwy = bool(getattr(CS, "naviMotorway", False)) or bool(getattr(CS, "vehicleNaviControlledAccessRoad", False))
+        if _mti == 7 and _m_hwy:
+          _mti = -1
+        _gate_ok = (_md.get("gate_active") is True or (_md.get("gate_ok") is True and _mdisp == 0x11))
+        _m_active = (_gate_ok and _mti > 0)
+        _prev_m = getattr(self, "_ev9_mcan_prev_turn", None)
+        _passed_m = getattr(self, "_ev9_mcan_passed_turn", None)
+        if _m_active and _mti in (1, 2, 3, 4):
+          if _mdist <= 15.0:
+            self._ev9_mcan_prev_turn = (_mti, _mdist)
+          elif _prev_m is not None and (_prev_m[0] != _mti or _mdist > 45.0):
+            self._ev9_mcan_passed_turn = (_prev_m[0], _now_m, True)
+            self._ev9_mcan_prev_turn = None
+          if _mdist <= 0.0:
+            self._ev9_mcan_passed_turn = (_mti, _now_m, False)
+        elif _prev_m is not None:
+          self._ev9_mcan_passed_turn = (_prev_m[0], _now_m, True)
+          self._ev9_mcan_prev_turn = None
+        # P2(B): Post-turn stale C-CAN release with mandatory steering guard (|str| <= 20 deg)
+        _stale_cleared = False
+        _passed_m = getattr(self, "_ev9_mcan_passed_turn", None)
+        if _passed_m is not None:
+          _p_ti, _p_ts, _p_left = _passed_m
+          if (_now_m - _p_ts) > 10.0 or turn_info != _p_ti or turn_dist > 25.0:
+            self._ev9_mcan_passed_turn = None
+          else:
+            _str_abs = abs(float(getattr(CS, "steeringAngleDeg", 0.0)))
+            _clear_stale = ((_str_abs <= 20.0 and turn_dist <= 0.0)
+                            or (_p_left and _str_abs <= 15.0 and turn_dist <= 5.0))
+            if _clear_stale:
+              turn_info = -1
+              turn_dist = 0.0
+              display_type = 0
+              horizon_turn = False
+              self.vehicle_navi_tbt_hold = None
+              self._ev9_mcan_passed_turn = None
+              _stale_cleared = True
+        _use_mcan = False
+        if _m_active and not (_stale_cleared and _mdist <= 0.0):
+          _use_mcan = (turn_info < 0)
+          _p1_margin = 40.0 if turn_info != _mti else 200.0
+          if (not _use_mcan and _mti in (1, 2, 3, 4, 7)
+              and 0.0 <= _mdist <= 600.0
+              and (turn_dist <= 0.0 or turn_dist > (_mdist + _p1_margin))):
+            _use_mcan = True
+          # P2(A): C-CAN +15m+ delay near intersection (mdist <= 60m)
+          if (not _use_mcan and turn_info == _mti and _mti in (1, 2, 3, 4)
+              and 0.0 < _mdist <= 60.0 and (turn_dist - _mdist) >= 15.0):
+            _use_mcan = True
+          if _use_mcan:
+            turn_info = _mti
+            turn_dist = _mdist
+            display_type = _mdisp
+            horizon_turn = False
     except Exception:
       pass"""
 
@@ -1768,9 +1840,11 @@ def apply_cserv_fork_speed(text: str) -> tuple[str, str]:
 
 
 def apply_cserv_mcan(text: str) -> tuple[str, str]:
-    marker = f"[{PATCH_MARKER}_V0512_MCAN_TBT]"
+    marker = f"[{PATCH_MARKER}_V0522_MCAN_TBT]"
     if marker in text:
         return text, "already"
+    if CSERV_MCAN_LEGACY_V0512 in text:
+        return text.replace(CSERV_MCAN_LEGACY_V0512, CSERV_MCAN_NEW, 1), "applied"
     if CSERV_MCAN_LEGACY_V0511 in text:
         return text.replace(CSERV_MCAN_LEGACY_V0511, CSERV_MCAN_NEW, 1), "applied"
     if CSERV_MCAN_LEGACY_V0510 in text:
@@ -2198,6 +2272,216 @@ def apply_dbc_4dc(text: str) -> tuple[str, str]:
     sep = "" if text.endswith("\n") else "\n"
     return text + sep + DBC_4DC_BLOCK, "applied"
 
+# ---------------------------------------------------------------------------
+# 9. EV9 v0.5.2.2: P1 Consecutive Turn Double-Kill + P4-A Left Turn +5 + P4-B Corner-Exit Accel
+# ---------------------------------------------------------------------------
+DESIRE_P1_OLD = """    # 충돌 시 ATC 무효
+    self.atc_lamp_conflict = BLINKER_NONE
+    if driver_blinker_state != BLINKER_NONE and atc_blinker_state != BLINKER_NONE and driver_blinker_state != atc_blinker_state:
+      atc_blinker_state = BLINKER_NONE
+      self.atc_active = 2
+      if self.carrot_lane_change_count == 0 and not self._auto_app_direction:
+        self.atc_lamp_conflict = driver_blinker_state
+
+    atc_desire_enabled = atc_blinker_state in (BLINKER_LEFT, BLINKER_RIGHT)
+    if self.tesla_auto_signals and self._auto_app_direction and self.lane_change_state not in (
+      LaneChangeState.off, LaneChangeState.preLaneChange
+    ):
+      # The FSM now owns execution. Keep the side for torque cancellation, not a second request.
+      atc_desire_enabled = False
+
+    # blinker_ignore
+    if driver_blinker_state == BLINKER_NONE:
+      self.blinker_ignore = False
+    if self.blinker_ignore:
+      atc_blinker_state = BLINKER_NONE
+      atc_desire_enabled = False
+
+    # 타입 변경 1프레임 무시
+    if self.atc_type != atc_type and not (self.tesla_auto_signals and self._auto_app_direction):
+      atc_desire_enabled = False
+    self.atc_type = atc_type"""
+
+DESIRE_P1_NEW = f"""    # 충돌 시 ATC 무효  # [{PATCH_MARKER}_V0522_P1_STALE_CONFLICT]
+    _ev9_prev_drv = getattr(self, "_ev9_prev_driver_blinker", BLINKER_NONE)
+    _ev9_stale_blk = getattr(self, "_ev9_stale_conflict_blinker", BLINKER_NONE)
+    if driver_blinker_state == BLINKER_NONE or driver_blinker_state != _ev9_stale_blk:
+      _ev9_stale_blk = BLINKER_NONE
+    self.atc_lamp_conflict = BLINKER_NONE
+    if driver_blinker_state != BLINKER_NONE and atc_blinker_state != BLINKER_NONE and driver_blinker_state != atc_blinker_state:
+      if _ev9_stale_blk == driver_blinker_state or (self.atc_type != atc_type and _ev9_prev_drv == driver_blinker_state):
+        _ev9_stale_blk = driver_blinker_state
+        atc_blinker_state = BLINKER_NONE
+      else:
+        atc_blinker_state = BLINKER_NONE
+        self.atc_active = 2
+        if self.carrot_lane_change_count == 0 and not self._auto_app_direction:
+          self.atc_lamp_conflict = driver_blinker_state
+    self._ev9_prev_driver_blinker = driver_blinker_state
+    self._ev9_stale_conflict_blinker = _ev9_stale_blk
+
+    atc_desire_enabled = atc_blinker_state in (BLINKER_LEFT, BLINKER_RIGHT)
+    if self.tesla_auto_signals and self._auto_app_direction and self.lane_change_state not in (
+      LaneChangeState.off, LaneChangeState.preLaneChange
+    ):
+      # The FSM now owns execution. Keep the side for torque cancellation, not a second request.
+      atc_desire_enabled = False
+
+    # blinker_ignore
+    if driver_blinker_state == BLINKER_NONE:
+      self.blinker_ignore = False
+    if self.blinker_ignore:
+      atc_blinker_state = BLINKER_NONE
+      atc_desire_enabled = False
+
+    # 타입 변경 1프레임 무시
+    if self.atc_type != atc_type and not (self.tesla_auto_signals and self._auto_app_direction):
+      atc_desire_enabled = False
+    self.atc_type = atc_type"""
+
+BLINK_TBT_P1_OLD = """    if str(getattr(model.meta, 'desire', 'none')) in ('turnLeft', 'turnRight'):
+      return self.cancel('turn_started')"""
+
+BLINK_TBT_P1_NEW = f"""    if str(getattr(model.meta, 'desire', 'none')) == 'turnRight':  # [{PATCH_MARKER}_V0522_P1_TBT_DIR]
+      return self.cancel('turn_started')"""
+
+CSERV_P4A_LEFT_OLD = """    turn_info_mapping = {
+        1: {"type": "turn left", "speed": turn_speed, "dist": turn_dist_for_speed, "start": start_fork_dist},
+        2: {"type": "turn right", "speed": turn_speed, "dist": turn_dist_for_speed, "start": start_fork_dist},"""
+
+CSERV_P4A_LEFT_NEW = f"""    left_turn_speed = min(turn_speed + 5, 35) if (x_turn_info == 1 and not controlled_access and turn_speed > 0) else turn_speed  # [{PATCH_MARKER}_V0522_P4A_LEFT_TURN_SPD]
+    turn_info_mapping = {{
+        1: {{"type": "turn left", "speed": left_turn_speed, "dist": turn_dist_for_speed, "start": start_fork_dist}},
+        2: {{"type": "turn right", "speed": turn_speed, "dist": turn_dist_for_speed, "start": start_fork_dist}},"""
+
+TURN_ACCEL_P4B_OLD = """def limit_accel_in_turns(v_ego, curvature, a_target, a_lat_max, safety_ratio=0.70, min_v=0.1,
+                         *, model_msg=None, v_cruise=None, current_curvature=0.0):
+  \"\"\"Cap positive acceleration using current and upcoming combined acceleration.
+
+  At each upcoming road distance s, a candidate constant acceleration a gives
+  v(s)^2 = v_ego^2 + 2*a*s, capped at cruise speed (never below current speed).
+  Require a^2 + (v(s)^2 * curvature(s))^2 <= (a_lat_max*safety_ratio)^2.
+  Solving for a avoids the launch deadlock caused by assuming full acceleration
+  first and then forbidding all acceleration because of its predicted speed.
+  Also taper the normal acceleration allowance by the fraction of the squared
+  lateral budget remaining. This reserves comfort margin before the circular
+  combined-acceleration boundary becomes binding.
+  Braking and jerk/actuator response remain the longitudinal planner's job.
+  \"\"\"
+  if v_ego < min_v or a_lat_max <= 0.0 or a_target[1] <= 0.0:
+    return list(a_target)
+
+  total_accel = abs(a_lat_max) * safety_ratio
+  curvatures = [abs(c) for c in (curvature, current_curvature) if math.isfinite(c)]
+  lateral_accel = v_ego**2 * max(curvatures, default=0.0)
+  maximum = min(a_target[1], math.sqrt(max(0.0, total_accel**2 - lateral_accel**2)))
+  if model_msg is not None and total_accel > 0.0:
+    maximum = min(maximum, a_target[1] * max(0.0, 1.0 - (lateral_accel / total_accel)**2))
+  # Future geometry can only tighten this ceiling. Avoid decoding/interpolating
+  # the full path when the current curve already forbids positive acceleration.
+  if maximum <= 0.0:
+    return [a_target[0], maximum]
+  preview = _preview_curvatures(model_msg, v_ego, a_target[1]) if model_msg is not None else None
+  if preview is None:
+    return [a_target[0], maximum]
+
+  distance, curve = preview
+  cruise_squared = max(v_ego, v_cruise)**2 if v_cruise is not None and math.isfinite(v_cruise) else math.inf
+  ego_squared = v_ego**2
+  total_squared = total_accel**2
+
+  def feasible(accel):
+    speed_squared = np.minimum(ego_squared + 2.0 * accel * distance, cruise_squared)
+    # Both limits tighten monotonically with lateral acceleration, so checking
+    # its largest value covers every path point without two boolean arrays.
+    peak_lateral = float(np.max(speed_squared * curve))
+    lateral_squared = peak_lateral * peak_lateral
+    return (accel**2 + lateral_squared <= total_squared and
+            accel <= a_target[1] * (1.0 - lateral_squared / total_squared))"""
+
+TURN_ACCEL_P4B_NEW = f"""def limit_accel_in_turns(v_ego, curvature, a_target, a_lat_max, safety_ratio=0.70, min_v=0.1,
+                         *, model_msg=None, v_cruise=None, current_curvature=0.0, corner_exit=False):  # [{PATCH_MARKER}_V0522_P4B_CORNER_EXIT]
+  \"\"\"Cap positive acceleration using current and upcoming combined acceleration.
+
+  At each upcoming road distance s, a candidate constant acceleration a gives
+  v(s)^2 = v_ego^2 + 2*a*s, capped at cruise speed (never below current speed).
+  Require a^2 + (v(s)^2 * curvature(s))^2 <= (a_lat_max*safety_ratio)^2.
+  Solving for a avoids the launch deadlock caused by assuming full acceleration
+  first and then forbidding all acceleration because of its predicted speed.
+  Also taper the normal acceleration allowance by the fraction of the squared
+  lateral budget remaining. This reserves comfort margin before the circular
+  combined-acceleration boundary becomes binding.
+  Braking and jerk/actuator response remain the longitudinal planner's job.
+  \"\"\"
+  if v_ego < min_v or a_lat_max <= 0.0 or a_target[1] <= 0.0:
+    return list(a_target)
+
+  preview = _preview_curvatures(model_msg, v_ego, a_target[1]) if model_msg is not None else None
+  _exit_active = False
+  if corner_exit and preview is not None and math.isfinite(current_curvature) and abs(current_curvature) >= 0.004:
+    _p_dist, _p_curve = preview
+    _far = _p_curve[_p_dist >= 5.0]
+    if _far.size == 0 or float(np.max(_far)) < abs(current_curvature) * 0.90:
+      _exit_active = True
+
+  _eff_ratio = max(safety_ratio, 0.85) if _exit_active else safety_ratio
+  total_accel = abs(a_lat_max) * _eff_ratio
+  curvatures = [abs(c) for c in (curvature, current_curvature) if math.isfinite(c)]
+  lateral_accel = v_ego**2 * max(curvatures, default=0.0)
+  maximum = min(a_target[1], math.sqrt(max(0.0, total_accel**2 - lateral_accel**2)))
+  if model_msg is not None and total_accel > 0.0 and not _exit_active:
+    maximum = min(maximum, a_target[1] * max(0.0, 1.0 - (lateral_accel / total_accel)**2))
+  # Future geometry can only tighten this ceiling. Avoid decoding/interpolating
+  # the full path when the current curve already forbids positive acceleration.
+  if maximum <= 0.0:
+    return [a_target[0], maximum]
+  if preview is None:
+    return [a_target[0], maximum]
+
+  distance, curve = preview
+  cruise_squared = max(v_ego, v_cruise)**2 if v_cruise is not None and math.isfinite(v_cruise) else math.inf
+  ego_squared = v_ego**2
+  total_squared = total_accel**2
+
+  def feasible(accel):
+    speed_squared = np.minimum(ego_squared + 2.0 * accel * distance, cruise_squared)
+    # Both limits tighten monotonically with lateral acceleration, so checking
+    # its largest value covers every path point without two boolean arrays.
+    peak_lateral = float(np.max(speed_squared * curve))
+    lateral_squared = peak_lateral * peak_lateral
+    if _exit_active:
+      return accel**2 + lateral_squared <= total_squared
+    return (accel**2 + lateral_squared <= total_squared and
+            accel <= a_target[1] * (1.0 - lateral_squared / total_squared))"""
+
+LP_P4B_OLD = """      accel_limits_turns = limit_accel_in_turns(
+        v_ego, curvature_future, accel_limits, a_lat_max,
+        model_msg=sm['modelV2'], v_cruise=v_cruise,
+        current_curvature=sm['controlsState'].curvature,
+      )"""
+
+LP_P4B_NEW = f"""      _ev9_cs = sm['carState']  # [{PATCH_MARKER}_V0522_P4B_CORNER_EXIT]
+      _ev9_ctrl = sm['controlsState']
+      _ev9_cc = float(_ev9_ctrl.curvature)
+      _ev9_str = float(_ev9_cs.steeringAngleDeg)
+      _ev9_sr = float(_ev9_cs.steeringRateDeg)
+      _ev9_ls = _ev9_ctrl.lateralControlState
+      _ev9_sat = bool(getattr(getattr(_ev9_ls, _ev9_ls.which(), None), 'saturated', False))
+      _ev9_corner_exit = (
+        bool(_ev9_cs.cruiseState.enabled) and not bool(_ev9_cs.brakePressed) and not bool(_ev9_cs.gasPressed)
+        and 15.0 <= abs(_ev9_str) <= 180.0
+        and (_ev9_str * _ev9_sr) < 0.0 and abs(_ev9_sr) >= 8.0
+        and abs(_ev9_cc) >= 0.004 and abs(curvature_future) < abs(_ev9_cc) * 0.85
+        and not _ev9_sat and (v_ego * v_ego * abs(_ev9_cc)) <= 1.80
+      )
+      accel_limits_turns = limit_accel_in_turns(
+        v_ego, curvature_future, accel_limits, a_lat_max,
+        model_msg=sm['modelV2'], v_cruise=v_cruise,
+        current_curvature=_ev9_cc,
+        corner_exit=_ev9_corner_exit,
+      )"""
+
+
 def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
     return [
         (
@@ -2298,6 +2582,7 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("mcan:carrot_serv_fork_speed", apply_cserv_fork_speed),
                 ("mcan:carrot_serv_uturn_pocket", lambda t: replace_once(t, CSERV_UTURN_OLD, CSERV_UTURN_NEW, f"[{PATCH_MARKER}_V0512_UTURN_POCKET]")),
                 ("atc:carrot_serv_w6_gas_floor", lambda t: replace_once(t, CSERV_W6_OLD, CSERV_W6_NEW, f"[{PATCH_MARKER}_V0520_W6_GAS_FLOOR]")),
+                ("atc:carrot_serv_p4a_left_spd", lambda t: replace_once(t, CSERV_P4A_LEFT_OLD, CSERV_P4A_LEFT_NEW, f"[{PATCH_MARKER}_V0522_P4A_LEFT_TURN_SPD]")),
             ],
         ),
         (
@@ -2346,6 +2631,30 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
             [
                 ("radar:w7_cutout_scc_guard", apply_radar_w7_reject),
                 ("radar:w7_cutout_track", apply_radar_w7_update),
+            ],
+        ),
+        (
+            repo / "openpilot/selfdrive/controls/lib/desire_helper.py",
+            [
+                ("atc:desire_p1_stale_conflict", lambda t: replace_once(t, DESIRE_P1_OLD, DESIRE_P1_NEW, f"[{PATCH_MARKER}_V0522_P1_STALE_CONFLICT]")),
+            ],
+        ),
+        (
+            repo / "tools/jetlink/blink_tbt.py",
+            [
+                ("blinker:tbt_p1_right_only", lambda t: replace_once(t, BLINK_TBT_P1_OLD, BLINK_TBT_P1_NEW, f"[{PATCH_MARKER}_V0522_P1_TBT_DIR]")),
+            ],
+        ),
+        (
+            repo / "openpilot/selfdrive/controls/lib/turn_accel.py",
+            [
+                ("long:turn_accel_p4b_exit", lambda t: replace_once(t, TURN_ACCEL_P4B_OLD, TURN_ACCEL_P4B_NEW, f"[{PATCH_MARKER}_V0522_P4B_CORNER_EXIT]")),
+            ],
+        ),
+        (
+            repo / "openpilot/selfdrive/controls/lib/longitudinal_planner.py",
+            [
+                ("long:lp_p4b_corner_exit", lambda t: replace_once(t, LP_P4B_OLD, LP_P4B_NEW, f"[{PATCH_MARKER}_V0522_P4B_CORNER_EXIT]")),
             ],
         ),
     ]
@@ -2577,7 +2886,7 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "openpilot/selfdrive/carrot/carrot_serv.py",
-            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(t, CSERV_W6_NEW, CSERV_W6_OLD)[0], CSERV_UTURN_NEW, CSERV_UTURN_OLD)[0], CSERV_FORK_SPEED_NEW, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05012, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05011, CSERV_FORK_SPEED_OLD)[0], CSERV_MCAN_NEW, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0511, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0510, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05010, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0506, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05, CSERV_MCAN_OLD)[0],
+            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(t, CSERV_P4A_LEFT_NEW, CSERV_P4A_LEFT_OLD)[0], CSERV_W6_NEW, CSERV_W6_OLD)[0], CSERV_UTURN_NEW, CSERV_UTURN_OLD)[0], CSERV_FORK_SPEED_NEW, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05012, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05011, CSERV_FORK_SPEED_OLD)[0], CSERV_MCAN_NEW, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0512, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0511, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0510, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05010, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0506, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05, CSERV_MCAN_OLD)[0],
         ),
         (
             repo / "openpilot/selfdrive/selfdrived/selfdrived.py",
@@ -2606,6 +2915,22 @@ def revert_all(repo: Path) -> int:
         (
             repo / "openpilot/selfdrive/carrot/radar_motion/controller.py",
             lambda t: revert_replace(revert_replace(revert_replace(revert_replace(t, RADAR_W7_UPDATE_V0521, RADAR_W7_UPDATE_OLD)[0], RADAR_W7_UPDATE_NEW, RADAR_W7_UPDATE_OLD)[0], RADAR_W7_REJECT_V0521, RADAR_W7_REJECT_OLD)[0], RADAR_W7_REJECT_NEW, RADAR_W7_REJECT_OLD)[0],
+        ),
+        (
+            repo / "openpilot/selfdrive/controls/lib/desire_helper.py",
+            lambda t: revert_replace(t, DESIRE_P1_NEW, DESIRE_P1_OLD)[0],
+        ),
+        (
+            repo / "tools/jetlink/blink_tbt.py",
+            lambda t: revert_replace(t, BLINK_TBT_P1_NEW, BLINK_TBT_P1_OLD)[0],
+        ),
+        (
+            repo / "openpilot/selfdrive/controls/lib/turn_accel.py",
+            lambda t: revert_replace(t, TURN_ACCEL_P4B_NEW, TURN_ACCEL_P4B_OLD)[0],
+        ),
+        (
+            repo / "openpilot/selfdrive/controls/lib/longitudinal_planner.py",
+            lambda t: revert_replace(t, LP_P4B_NEW, LP_P4B_OLD)[0],
         ),
     ]
     for path, fn in reverts:

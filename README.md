@@ -282,3 +282,20 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
   - 인접 차로 물리 지지(`fr_supp` `|y_rel| >= 1.50m & |d_path| >= 1.60m`, 자차로 `<1.50m` 트랙 부재, `d >= 20m`, `v_lead >= 4.0 m/s`, `vis_clear`, `not laneChangeActive`) 직접 거부 추가.
   - 누적 **EV9 501세그 전수 안전 검증**: 안전 이벤트 침해 **`0 / 844` (`0 / 28 tid==0`) 100% PASS**. `09:37` 후반 감속 심화 구간(`19/31f`) 및 `09:39` Phase B 잔상(`9/15f`) 차단 (Phase A 실차 급감속 `aT=-3.27` 100% 보존).
 - **참고 (실차 검증 통과)**: `0x1FA` ISLW Bus 0 폴백 실차 복구율 `90.4%`·정밀도 `99.55%`, 합류 자동화 누적 **`10/10 TP · 0 FP`**, `0x162` 사이드 셀 EV9 실수신 `99.0~99.8%` 확인.
+
+## v0.5.2.2 (2026-12-31)
+
+`v0.5.2.1` 2~4차 실차 주행(누적 590 유효 EV9 세그먼트) 오프라인 검증 기반 4대 개선:
+
+- **P1 연속 반대 회전 이중 영구 차단 해소 (`desire_helper.py`, `blink_tbt.py`)**:
+  - `desire_helper.py`: `atc_type` 방향 전환 직전부터 이미 켜져 있던 잔여 깜빡이(590세그 23건, 16:54 좌회전→우분기 포함)에 대해 `self.atc_active=2` 및 `atc_lamp_conflict` 영구 래치를 방지하고 소등 시까지 일시 억제 (운전자 의도적 반대 취소 5/5건 100% 보존).
+  - `blink_tbt.py`: `turnLeft` 잔여 프레임이 우회전/우분기 TBT(`xTI in (2,4)`)를 영구 취소하지 않도록 `desire == 'turnRight'`로 방향 한정.
+- **P2 C-CAN `+25~30m` 거리 지연 시 M-CAN 근접 우선 보정 (`carrot_serv.py`)**:
+  - **P2(A) 진입 지연 보정**: `vTI == _mti in (1,2,3,4)` & `0 < _mdist <= 60m` & `turn_dist - _mdist >= 15m` 시 M-CAN 정밀 거리 우선 채택 (576세그 18/18 정탐, 오전환 0건, 16:58 해소).
+  - **P2(B) 통과 후 잔존 해제 (조향각 안전 가드 필수 포함)**: M-CAN 통과 후 C-CAN이 음수/근접 잔존 시 `|steeringAngleDeg| <= 20°` 직진 복귀 확인 후에만 해제 + `vehicle_navi_tbt_hold = None` 동시 초기화 (회전 중 조기 소등 0/51건, 16:47 4초 잔여 우깜빡이 제거).
+- **P4-A 좌회전(`xTI=1`) 전용 상한 `+5 km/h` (`carrot_serv.py`)**:
+  - 일반도로 좌회전(`x_turn_info == 1`)만 `min(turn_speed + 5, 35)` 적용 (우회전 `30 km/h` 100% 유지, 좁은 좌회전 24/24건 `vturn <= 35` 방어).
+- **P4-B 코너 탈출(`limit_accel_in_turns`) 가속 제한 완화 (`turn_accel.py`, `longitudinal_planner.py`)**:
+  - 6중 엄격 코너 탈출 가드(`15°<=|str|<=180°`, `str*sr<0 & |sr|>=8°/s`, `|cf|<0.85*|cc|`, `preview(>=5m)<0.90*|cc|`, `not sat`, `a_lat<=1.80`) 충족 시에만 `safety_ratio=0.85` + 2차 컴포트 테이퍼 해제 (원형 합가속 `2.55 m/s²` 및 3초 프리뷰 유지).
+  - 590세그 실효 양가속 1,137프레임 FCW=0 / 급제동=0 / sat=0, `09:26` 진입·정점 & `09:46` 헤어핀 0건 간섭, `15:41` 탈출 `aMax +0.20~+0.61 m/s²` 개선.
+- **제외 확정**: P3 (`0x4E7 0xB0` 과속방지턱 — 1,194건 중 `0x641` 거리 0건 0.00%, 주차 중 40분 고착으로 HOLD).
