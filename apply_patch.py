@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.5.2.0"
+PATCH_VERSION = "v0.5.2.1"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -2084,6 +2084,100 @@ RADAR_W7_UPDATE_NEW = f"""    if primary_match is None and self.enable_radar_tra
       self.forced_scc_rejected_s = None
       self._forced_scc_previous = None"""
 
+RADAR_W7_REJECT_V0521 = f"""    self._forced_scc_previous = (time_s, scc)
+    # [{PATCH_MARKER}_V0521_W7_CUTOUT_SCC_GUARD] Strict G3+ (2.0s track + direct fr_beside>=1.50/1.60, d>=20m, v_lead>=4.0)
+    if scc.d_rel >= 20.0 and not _lane_change_active(model):
+      _scc_v_lead = getattr(scc, "v_lead", None)
+      if _scc_v_lead is None:
+        _vel = getattr(model, "velocity", None) if model is not None else None
+        _vx = getattr(_vel, "x", None) if _vel is not None else None
+        _scc_v_lead = (float(_vx[0]) + scc.v_rel) if (_vx is not None and len(_vx) > 0) else 0.0
+      if _scc_v_lead >= 4.0:
+        vis_clear = not (
+          vision is not None and vision.probability >= 0.35 and
+          abs(vision.d_rel - scc.d_rel) <= max(5.0, scc.d_rel * 0.25) and
+          abs(vision.y_rel) <= 2.2
+        )
+        if vis_clear:
+          fr_supp = _scc_physical_support(
+            scc, (p for p in points if p.source == "frontRadar"), path, require_path=False,
+          )
+          _fr_dp = abs(project_to_model_path(path, fr_supp.d_rel, fr_supp.y_rel).d_path) if fr_supp is not None else None
+          _recent_co = getattr(self, "_recent_cutout", None)
+          _co_hit = False
+          if _recent_co is not None:
+            co_t, co_d, co_y, co_dp = _recent_co
+            if (0.0 <= time_s - co_t <= 1.5 and abs(scc.d_rel - co_d) <= 4.0 and
+                abs(co_y) >= 1.8 and abs(co_dp) >= 2.0):
+              _co_beside = (fr_supp is None or (abs(fr_supp.y_rel) >= 1.75 and _fr_dp >= 1.75))
+              if _co_beside and not any(
+                p.source == "frontRadar" and abs(p.d_rel - scc.d_rel) <= 4.0 and abs(p.y_rel) < 1.75
+                for p in points
+              ):
+                _co_hit = True
+          _direct_beside = (
+            fr_supp is not None and
+            abs(fr_supp.y_rel) >= 1.50 and _fr_dp >= 1.60 and
+            not any(
+              p.source == "frontRadar" and abs(p.d_rel - scc.d_rel) <= 4.0 and abs(p.y_rel) < 1.50
+              for p in points
+            )
+          )
+          if _co_hit or _direct_beside:
+            self.forced_scc_rejected_s = time_s
+            return True
+    beside, in_lane = _forced_scc_lateral_evidence(scc, points, path, vision, model)"""
+
+RADAR_W7_UPDATE_V0521 = f"""    if primary_match is None and self.enable_radar_tracks == 3:
+      # [{PATCH_MARKER}_V0521_W7_CUTOUT_TRACK] Catch cutout from just-dropped frontRadar primary lead (2.0s window)
+      _last_fl = getattr(self, "_last_front_lead", None)
+      if _last_fl is not None and 0.0 <= time_s - _last_fl[0] <= 2.0:
+        _fl_tid = _last_fl[1]
+        for _p in points:
+          if _p.source == "frontRadar" and _p.track_id == _fl_tid:
+            _p_dp = project_to_model_path(path, _p.d_rel, _p.y_rel).d_path
+            if abs(_p.y_rel) >= 1.8 and abs(_p_dp) >= 2.0:
+              self._recent_cutout = (time_s, _p.d_rel, _p.y_rel, _p_dp)
+            break
+      # Mode 3 tries front-radar/vision first, then SCC unless physical lateral
+      # evidence identifies an adjacent car. Vision remains the final fallback.
+      primary_match = unconditional_scc_match(points)
+      if primary_match is not None and self._reject_forced_scc(primary_match.point, points, path, vision, model, time_s):
+        primary_match = None
+      elif primary_match is None:
+        self.forced_scc_rejected_s = None
+        self._forced_scc_previous = None
+    else:
+      if primary_match is not None and primary_match.point.source == "frontRadar":
+        _pt = primary_match.point
+        _pt_dp = project_to_model_path(path, _pt.d_rel, _pt.y_rel).d_path
+        self._last_front_lead = (time_s, _pt.track_id, _pt.d_rel, _pt.y_rel, _pt_dp)
+        if abs(_pt.y_rel) >= 1.8 and abs(_pt_dp) >= 2.0:
+          self._recent_cutout = (time_s, _pt.d_rel, _pt.y_rel, _pt_dp)
+      self.forced_scc_rejected_s = None
+      self._forced_scc_previous = None"""
+
+def apply_radar_w7_reject(text: str) -> tuple[str, str]:
+    marker = f"[{PATCH_MARKER}_V0521_W7_CUTOUT_SCC_GUARD]"
+    if marker in text:
+        return text, "already"
+    if RADAR_W7_REJECT_NEW in text:
+        return text.replace(RADAR_W7_REJECT_NEW, RADAR_W7_REJECT_V0521, 1), "applied"
+    if RADAR_W7_REJECT_OLD in text:
+        return text.replace(RADAR_W7_REJECT_OLD, RADAR_W7_REJECT_V0521, 1), "applied"
+    raise RuntimeError("Anchor not found for radar:w7_cutout_scc_guard")
+
+def apply_radar_w7_update(text: str) -> tuple[str, str]:
+    marker = f"[{PATCH_MARKER}_V0521_W7_CUTOUT_TRACK]"
+    if marker in text:
+        return text, "already"
+    if RADAR_W7_UPDATE_NEW in text:
+        return text.replace(RADAR_W7_UPDATE_NEW, RADAR_W7_UPDATE_V0521, 1), "applied"
+    if RADAR_W7_UPDATE_OLD in text:
+        return text.replace(RADAR_W7_UPDATE_OLD, RADAR_W7_UPDATE_V0521, 1), "applied"
+    raise RuntimeError("Anchor not found for radar:w7_cutout_track")
+
+
 
 DBC_4DC_BLOCK = """
 BO_ 1244 NEW_MSG_4DC: 8 XXX
@@ -2250,8 +2344,8 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
         (
             repo / "openpilot/selfdrive/carrot/radar_motion/controller.py",
             [
-                ("radar:w7_cutout_scc_guard", lambda t: replace_once(t, RADAR_W7_REJECT_OLD, RADAR_W7_REJECT_NEW, f"[{PATCH_MARKER}_V0520_W7_CUTOUT_SCC_GUARD]")),
-                ("radar:w7_cutout_track", lambda t: replace_once(t, RADAR_W7_UPDATE_OLD, RADAR_W7_UPDATE_NEW, f"[{PATCH_MARKER}_V0520_W7_CUTOUT_TRACK]")),
+                ("radar:w7_cutout_scc_guard", apply_radar_w7_reject),
+                ("radar:w7_cutout_track", apply_radar_w7_update),
             ],
         ),
     ]
@@ -2511,7 +2605,7 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "openpilot/selfdrive/carrot/radar_motion/controller.py",
-            lambda t: revert_replace(revert_replace(t, RADAR_W7_UPDATE_NEW, RADAR_W7_UPDATE_OLD)[0], RADAR_W7_REJECT_NEW, RADAR_W7_REJECT_OLD)[0],
+            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(t, RADAR_W7_UPDATE_V0521, RADAR_W7_UPDATE_OLD)[0], RADAR_W7_UPDATE_NEW, RADAR_W7_UPDATE_OLD)[0], RADAR_W7_REJECT_V0521, RADAR_W7_REJECT_OLD)[0], RADAR_W7_REJECT_NEW, RADAR_W7_REJECT_OLD)[0],
         ),
     ]
     for path, fn in reverts:
