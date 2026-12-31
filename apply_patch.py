@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-PATCH_VERSION = "v0.5.2.2"
+PATCH_VERSION = "v0.5.2.3"
 PATCH_MARKER = "EV9_CARROT_PATCH"
 DEFAULT_PATCH_URL = "https://github.com/anggama-gif/carrot-2024EV9-patch.git"
 
@@ -2482,6 +2482,80 @@ LP_P4B_NEW = f"""      _ev9_cs = sm['carState']  # [{PATCH_MARKER}_V0522_P4B_COR
       )"""
 
 
+
+
+# ==============================================================================
+# v0.5.2.3: Q2 (Opposite-dir turn_disable_count 10s -> 3.0s + |str|<45deg)
+#           Q3 (School zone 200m flat 30 -> distance-proportional ramp)
+# ==============================================================================
+
+DESIRE_Q2_INIT_OLD = """    self.desire_disable_count = 0
+    self.turn_disable_count = 0
+    self.turn_sequence = TurnSequence()"""
+
+DESIRE_Q2_INIT_NEW = f"""    self.desire_disable_count = 0
+    self.turn_disable_count = 0
+    self.turn_disable_dir = 0  # [{PATCH_MARKER}_V0523_Q2_TURN_LOCKOUT_INIT]
+    self.turn_sequence = TurnSequence()"""
+
+DESIRE_Q2_CHECK_OLD = """    if maneuver_type == "turn" and abs(carstate.steeringAngleDeg) > 80 and orientation_rate_future < orientation_rate:
+      self.turn_disable_count = int(10.0 / DT_MDL)
+    else:
+      self.turn_disable_count = max(0, self.turn_disable_count - 1)"""
+
+DESIRE_Q2_CHECK_NEW = f"""    if maneuver_type == "turn" and abs(carstate.steeringAngleDeg) > 80 and orientation_rate_future < orientation_rate:
+      self.turn_disable_count = int(10.0 / DT_MDL)
+      self.turn_disable_dir = 1 if carstate.steeringAngleDeg > 0 else -1  # [{PATCH_MARKER}_V0523_Q2_TURN_LOCKOUT_CHK]
+    else:
+      self.turn_disable_count = max(0, self.turn_disable_count - 1)
+      if self.turn_disable_count == 0:
+        self.turn_disable_dir = 0"""
+
+DESIRE_Q2_TURN_OLD = """        confirmed = (successor and atc_enabled and atc_st == blinker_state and
+                     blinker_state == (BLINKER_LEFT if successor == 'left' else BLINKER_RIGHT) and
+                     carrotMan.atcType == 'turn ' + successor)
+        if self.turn_disable_count > 0 and not confirmed:
+          self.turn_direction = TurnDirection.none
+          self.lane_change_direction = LaneChangeDirection.none
+        else:
+          self.turn_direction = TurnDirection.turnLeft if blinker_state == BLINKER_LEFT else TurnDirection.turnRight
+          self.lane_change_direction = self.turn_direction"""
+
+DESIRE_Q2_TURN_NEW = f"""        confirmed = (successor and atc_enabled and atc_st == blinker_state and
+                     blinker_state == (BLINKER_LEFT if successor == 'left' else BLINKER_RIGHT) and
+                     carrotMan.atcType == 'turn ' + successor)
+        _ev9_opp_dir = 1 if blinker_state == BLINKER_LEFT else (-1 if blinker_state == BLINKER_RIGHT else 0)  # [{PATCH_MARKER}_V0523_Q2_TURN_LOCKOUT]
+        _ev9_opp_atc = ("turn left" if _ev9_opp_dir == 1 else "turn right") if _ev9_opp_dir != 0 else ""
+        _ev9_opp_confirmed = (
+          (not confirmed) and atc_enabled and atc_st == blinker_state and
+          carrotMan.atcType == _ev9_opp_atc and
+          getattr(self, "turn_disable_dir", 0) != 0 and
+          _ev9_opp_dir == -self.turn_disable_dir and
+          self.turn_disable_count <= int(7.0 / DT_MDL) and
+          abs(carstate.steeringAngleDeg) < 45.0
+        )
+        if _ev9_opp_confirmed:
+          self.turn_disable_count = 0
+          self.turn_disable_dir = 0
+        if self.turn_disable_count > 0 and not (confirmed or _ev9_opp_confirmed):
+          self.turn_direction = TurnDirection.none
+          self.lane_change_direction = LaneChangeDirection.none
+        else:
+          self.turn_direction = TurnDirection.turnLeft if blinker_state == BLINKER_LEFT else TurnDirection.turnRight
+          self.lane_change_direction = self.turn_direction"""
+
+CSERV_Q3_SCHOOL_OLD = """  def _vehicle_school_zone_speed(self, CS):
+    return 30 if self._vehicle_school_zone_enabled(CS) else 250"""
+
+CSERV_Q3_SCHOOL_NEW = f"""  def _vehicle_school_zone_speed(self, CS):  # [{PATCH_MARKER}_V0523_Q3_SCHOOL_RAMP]
+    if not self._vehicle_school_zone_enabled(CS):
+      return 250
+    _lm_dist = float(getattr(CS, "speedLimitDistance", 0.0) or 0.0)
+    if 50.0 < _lm_dist <= 250.0:
+      return self.calculate_current_speed(_lm_dist, 30, self.autoNaviSpeedCtrlEnd, self.autoNaviSpeedDecelRate)
+    return 30"""
+
+
 def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
     return [
         (
@@ -2583,6 +2657,7 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
                 ("mcan:carrot_serv_uturn_pocket", lambda t: replace_once(t, CSERV_UTURN_OLD, CSERV_UTURN_NEW, f"[{PATCH_MARKER}_V0512_UTURN_POCKET]")),
                 ("atc:carrot_serv_w6_gas_floor", lambda t: replace_once(t, CSERV_W6_OLD, CSERV_W6_NEW, f"[{PATCH_MARKER}_V0520_W6_GAS_FLOOR]")),
                 ("atc:carrot_serv_p4a_left_spd", lambda t: replace_once(t, CSERV_P4A_LEFT_OLD, CSERV_P4A_LEFT_NEW, f"[{PATCH_MARKER}_V0522_P4A_LEFT_TURN_SPD]")),
+                ("long:carrot_serv_q3_school", lambda t: replace_once(t, CSERV_Q3_SCHOOL_OLD, CSERV_Q3_SCHOOL_NEW, f"[{PATCH_MARKER}_V0523_Q3_SCHOOL_RAMP]")),
             ],
         ),
         (
@@ -2637,6 +2712,9 @@ def build_ev9_modular_plan(repo: Path) -> list[tuple[Path, list]]:
             repo / "openpilot/selfdrive/controls/lib/desire_helper.py",
             [
                 ("atc:desire_p1_stale_conflict", lambda t: replace_once(t, DESIRE_P1_OLD, DESIRE_P1_NEW, f"[{PATCH_MARKER}_V0522_P1_STALE_CONFLICT]")),
+                ("atc:desire_q2_lockout_init", lambda t: replace_once(t, DESIRE_Q2_INIT_OLD, DESIRE_Q2_INIT_NEW, f"[{PATCH_MARKER}_V0523_Q2_TURN_LOCKOUT_INIT]")),
+                ("atc:desire_q2_lockout_chk", lambda t: replace_once(t, DESIRE_Q2_CHECK_OLD, DESIRE_Q2_CHECK_NEW, f"[{PATCH_MARKER}_V0523_Q2_TURN_LOCKOUT_CHK]")),
+                ("atc:desire_q2_lockout_rel", lambda t: replace_once(t, DESIRE_Q2_TURN_OLD, DESIRE_Q2_TURN_NEW, f"[{PATCH_MARKER}_V0523_Q2_TURN_LOCKOUT]")),
             ],
         ),
         (
@@ -2886,7 +2964,7 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "openpilot/selfdrive/carrot/carrot_serv.py",
-            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(t, CSERV_P4A_LEFT_NEW, CSERV_P4A_LEFT_OLD)[0], CSERV_W6_NEW, CSERV_W6_OLD)[0], CSERV_UTURN_NEW, CSERV_UTURN_OLD)[0], CSERV_FORK_SPEED_NEW, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05012, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05011, CSERV_FORK_SPEED_OLD)[0], CSERV_MCAN_NEW, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0512, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0511, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0510, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05010, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0506, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05, CSERV_MCAN_OLD)[0],
+            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(revert_replace(t, CSERV_Q3_SCHOOL_NEW, CSERV_Q3_SCHOOL_OLD)[0], CSERV_P4A_LEFT_NEW, CSERV_P4A_LEFT_OLD)[0], CSERV_W6_NEW, CSERV_W6_OLD)[0], CSERV_UTURN_NEW, CSERV_UTURN_OLD)[0], CSERV_FORK_SPEED_NEW, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05012, CSERV_FORK_SPEED_OLD)[0], CSERV_FORK_SPEED_LEGACY_V05011, CSERV_FORK_SPEED_OLD)[0], CSERV_MCAN_NEW, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0512, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0511, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0510, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05010, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V0506, CSERV_MCAN_OLD)[0], CSERV_MCAN_LEGACY_V05, CSERV_MCAN_OLD)[0],
         ),
         (
             repo / "openpilot/selfdrive/selfdrived/selfdrived.py",
@@ -2918,7 +2996,7 @@ def revert_all(repo: Path) -> int:
         ),
         (
             repo / "openpilot/selfdrive/controls/lib/desire_helper.py",
-            lambda t: revert_replace(t, DESIRE_P1_NEW, DESIRE_P1_OLD)[0],
+            lambda t: revert_replace(revert_replace(revert_replace(revert_replace(t, DESIRE_Q2_TURN_NEW, DESIRE_Q2_TURN_OLD)[0], DESIRE_Q2_CHECK_NEW, DESIRE_Q2_CHECK_OLD)[0], DESIRE_Q2_INIT_NEW, DESIRE_Q2_INIT_OLD)[0], DESIRE_P1_NEW, DESIRE_P1_OLD)[0],
         ),
         (
             repo / "tools/jetlink/blink_tbt.py",
