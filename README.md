@@ -317,3 +317,11 @@ bash <(curl -fsSL https://raw.githubusercontent.com/anggama-gif/carrot-2024EV9-p
 당근웹 `[패치 pull]` 완료 시 재부팅 확인 팝업 및 원클릭 재부팅 추가 (`v0.5.2.3` 주행·제어 로직 동일):
 - **`patch_pull.js` (`apply_patch.py`)**: `[패치 pull]` 성공(`ok === true`) 직후 당근파일럿 기본 `git pull`과 동일한 `appConfirm("지금 재부팅할까요?", { title: "재부팅" })` 모달 표시.
   - `[확인]` 클릭 시 `runTool("reboot")` (폴백 `POST /api/tools/start {"action": "reboot"}`) 호출로 Comma 4 즉시 재부팅, `[취소]` 클릭 시 재부팅 없이 닫힘. 패치 실패 시에는 팝업 미표시.
+
+## v0.5.2.5 (2027-01-01)
+
+Comma 4 (`mici`, `536×240` OLED) 전용 **EV9 시퀀셜 웰컴 라이팅 부팅 스피너** 통합 (순수 UI 전용 · 주행/제어/CAN/안전 로직 무변경 · 무재빌드):
+- **`apply_patch.py` + `ev9_boot_spinner.gif`**: 당근웹 `[패치 pull]` 한 번으로 `openpilot/system/ui/spinner.py` 패치 및 `openpilot/selfdrive/assets/ev9_boot_spinner.gif` (`536×240`, 90프레임 4.5초 루프, 상단/하단 바 간격 `24px : 24px` 대칭) 자동 배포.
+  - 단일 텍스처 스트리밍으로 메모리 점유 `< 1 MB`.
+  - GIF 누락 또는 로드 실패·상위 버전 앵커 변경 시 기존 당근맨/Comma 순정 스피너로 **자동 폴백**하며, 나머지 주행/안전 패치는 중단 없이 정상 적용.
+  - `--revert` 실행 시 `spinner.py` 원복 및 `ev9_boot_spinner.gif` 자동 삭제.
