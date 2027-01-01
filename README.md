@@ -332,3 +332,8 @@ Comma 4 (`mici`, `536×240` OLED) 전용 **EV9 시퀀셜 웰컴 라이팅 부팅
 - **경로 불일치 해소 (`apply_patch.py`)**: `BASEDIR/selfdrive/assets/` 단독 조회 대신 `spinner.py` 상대 경로 + `BASEDIR/openpilot/selfdrive/assets/` + `BASEDIR/selfdrive/assets/` + `/data/carrot_patch/ev9_boot_spinner.gif` 4중 자동 탐색으로 수정.
 - **`pyray` `update_texture` 버퍼 호환**: `rl.ffi.from_buffer("unsigned char[]", data)` 폴백 추가.
 - **진단 로그**: `/tmp/ev9_boot_spinner.log`에 로드 결과/예외 1줄 기록 (`v0.5.2.5`에서 `v0.5.2.5.1` 자동 업그레이드 지원).
+
+## v0.5.2.5.2 (2027-01-02)
+
+`v0.5.2.5.1` 실기 로그(`/tmp/ev9_boot_spinner.log`) 기반 **`pyray` `const void *` 캐스트 수정**:
+- **`_upload_ev9_frame` (`apply_patch.py`)**: `rl.update_texture(self._ev9_tex, rl.ffi.cast("void *", buf))`로 명시적 `void *` 포인터 캐스트 적용 (`TypeError` 해소, `v0.5.2.5` / `v0.5.2.5.1` → `v0.5.2.5.2` 자동 업그레이드 지원).
