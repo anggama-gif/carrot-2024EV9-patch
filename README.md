@@ -325,3 +325,10 @@ Comma 4 (`mici`, `536×240` OLED) 전용 **EV9 시퀀셜 웰컴 라이팅 부팅
   - 단일 텍스처 스트리밍으로 메모리 점유 `< 1 MB`.
   - GIF 누락 또는 로드 실패·상위 버전 앵커 변경 시 기존 당근맨/Comma 순정 스피너로 **자동 폴백**하며, 나머지 주행/안전 패치는 중단 없이 정상 적용.
   - `--revert` 실행 시 `spinner.py` 원복 및 `ev9_boot_spinner.gif` 자동 삭제.
+
+## v0.5.2.5.1 (2027-01-02)
+
+`v0.5.2.5` EV9 부팅 스피너 실기 폴백 수정:
+- **경로 불일치 해소 (`apply_patch.py`)**: `BASEDIR/selfdrive/assets/` 단독 조회 대신 `spinner.py` 상대 경로 + `BASEDIR/openpilot/selfdrive/assets/` + `BASEDIR/selfdrive/assets/` + `/data/carrot_patch/ev9_boot_spinner.gif` 4중 자동 탐색으로 수정.
+- **`pyray` `update_texture` 버퍼 호환**: `rl.ffi.from_buffer("unsigned char[]", data)` 폴백 추가.
+- **진단 로그**: `/tmp/ev9_boot_spinner.log`에 로드 결과/예외 1줄 기록 (`v0.5.2.5`에서 `v0.5.2.5.1` 자동 업그레이드 지원).
