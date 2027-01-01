@@ -337,3 +337,10 @@ Comma 4 (`mici`, `536×240` OLED) 전용 **EV9 시퀀셜 웰컴 라이팅 부팅
 
 `v0.5.2.5.1` 실기 로그(`/tmp/ev9_boot_spinner.log`) 기반 **`pyray` `const void *` 캐스트 수정**:
 - **`_upload_ev9_frame` (`apply_patch.py`)**: `rl.update_texture(self._ev9_tex, rl.ffi.cast("void *", buf))`로 명시적 `void *` 포인터 캐스트 적용 (`TypeError` 해소, `v0.5.2.5` / `v0.5.2.5.1` → `v0.5.2.5.2` 자동 업그레이드 지원).
+
+## v0.5.2.5.3 (2027-01-02)
+
+EV9 부팅 스피너 실차 영상 확인 후 순정 클린 UI & 로딩바 동기화:
+- **상단 `no network` / IP 라벨 제거**: EV9 웰컴 라이팅 화면에서 상단 텍스트 완전 제거.
+- **하단 진행 문구(`Building compilation...`) 제거**: 정상 로딩 중에는 **블랙 OLED + EV9 실루엣 + 하단 슬림 로딩바**만 표시 (치명적 오류 텍스트 `self._wrapped_lines`만 폴백 보존).
+- **로딩바 진행률 동기화**: `0% → 96%` 구간을 EV9 시퀀셜 라이팅 빌드업(`f06 → f54`)에 부드러운 보간(lerp)으로 동기화, `96% → 100%` 완료 직전에는 꺼지지 않고 풀 점등 상태로 미세하게 숨쉬는 글로우 유지.
