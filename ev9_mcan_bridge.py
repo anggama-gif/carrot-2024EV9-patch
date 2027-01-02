@@ -17,6 +17,8 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone, timedelta
 import fcntl
+import gzip
+import shutil
 import json
 import os
 from pathlib import Path
@@ -28,7 +30,7 @@ import termios
 import time
 import tty
 
-BRIDGE_VERSION = "v0.5.1.2"
+BRIDGE_VERSION = "v0.5.2.6"
 ALLOWED_USB_IDS = (("ad50", "60c4"),)
 REQUIRED_FW_SUBSTR = b"carrot-b1-slcan-2"
 IPC_PATH = Path("/dev/shm/ev9_mcan_tbt.json")
@@ -707,6 +709,176 @@ class MCanEventLogger:
       self._fh = None
 
 
+
+RAW_LOG_ROTATE_S = 600.0            # 10-minute chunks (aligns cleanly with rlog review & power-loss safety)
+RAW_LOG_FLUSH_S = 10.0              # flush compressed frame every 10s for sudden ignition-off resilience
+RAW_LOG_MAX_TOTAL_BYTES = 250 * 1024 * 1024  # 250 MiB rolling cap (~3-5h continuous 500kbps M-CAN raw)
+RAW_LOG_MIN_FREE_BYTES = 1024 * 1024 * 1024  # keep >= 1 GiB free on /data
+RAW_LOG_BUF_BYTES = 8192
+
+
+class MCanRawZstdLogger:
+  """Always-on unfiltered M-CAN raw SLCAN logger with zstd (or gzip fallback) streaming compression.
+
+  - Zero-filter: records every non-Q SLCAN line verbatim with Unix epoch timestamp.
+  - Fail-safe: any disk/compression error disables raw logging without affecting TBT bridge or QL safety.
+  - Self-managing: 10-min file rotation, 10s flush for power-loss safety, 250 MiB rolling cap + 1 GiB free-space guard.
+  """
+
+  def __init__(
+    self,
+    log_dir: Path = EVENT_LOG_DIR,
+    rotate_s: float = RAW_LOG_ROTATE_S,
+    flush_s: float = RAW_LOG_FLUSH_S,
+    max_total_bytes: int = RAW_LOG_MAX_TOTAL_BYTES,
+    min_free_bytes: int = RAW_LOG_MIN_FREE_BYTES,
+  ) -> None:
+    self.log_dir = Path(log_dir)
+    self.rotate_s = rotate_s
+    self.flush_s = flush_s
+    self.max_total_bytes = max_total_bytes
+    self.min_free_bytes = min_free_bytes
+    self._raw_fh = None
+    self._stream = None
+    self._use_zstd = False
+    self._zstd_flush_arg = None
+    self._path: Path | None = None
+    self._buf = bytearray()
+    self._opened_mono = 0.0
+    self._last_flush_mono = 0.0
+    self.frames_written = 0
+    self.disabled = False
+
+  def _prune_old(self) -> None:
+    try:
+      files = sorted(
+        (p for p in self.log_dir.glob("raw_*.log.*") if p.is_file() and p != self._path),
+        key=lambda p: p.stat().st_mtime,
+      )
+      total = sum(p.stat().st_size for p in files)
+      if self._path and self._path.is_file():
+        total += self._path.stat().st_size
+      while len(files) > 1 and total > self.max_total_bytes:
+        old = files.pop(0)
+        sz = old.stat().st_size
+        old.unlink(missing_ok=True)
+        total -= sz
+      free_b = shutil.disk_usage(self.log_dir).free
+      while files and free_b < self.min_free_bytes:
+        old = files.pop(0)
+        sz = old.stat().st_size
+        old.unlink(missing_ok=True)
+        free_b += sz
+    except Exception:
+      pass
+
+  def _open_new(self, now_mono: float) -> Path | None:
+    self._close_current()
+    try:
+      self.log_dir.mkdir(parents=True, exist_ok=True)
+      self._prune_old()
+      if shutil.disk_usage(self.log_dir).free < self.min_free_bytes:
+        self.disabled = True
+        return None
+      stamp = time.strftime("%Y%m%d_%H%M%S", time.localtime())
+      try:
+        import zstandard as zstd
+        ext = ".log.zst"
+        cand = self.log_dir / f"raw_{stamp}{ext}"
+        idx = 1
+        while cand.exists():
+          cand = self.log_dir / f"raw_{stamp}_{idx:02d}{ext}"
+          idx += 1
+        fh = open(cand, "wb")
+        cctx = zstd.ZstdCompressor(level=3)
+        self._raw_fh = fh
+        self._stream = cctx.stream_writer(fh, closefd=False)
+        self._use_zstd = True
+        self._zstd_flush_arg = getattr(zstd, "FLUSH_FRAME", None)
+      except Exception:
+        ext = ".log.gz"
+        cand = self.log_dir / f"raw_{stamp}{ext}"
+        idx = 1
+        while cand.exists():
+          cand = self.log_dir / f"raw_{stamp}_{idx:02d}{ext}"
+          idx += 1
+        self._raw_fh = None
+        self._stream = gzip.open(cand, "wb", compresslevel=5)
+        self._use_zstd = False
+        self._zstd_flush_arg = None
+      self._path = cand
+      self._opened_mono = now_mono
+      self._last_flush_mono = now_mono
+      self._buf.clear()
+      return cand
+    except Exception:
+      self.disabled = True
+      self._close_current()
+      return None
+
+  def start(self) -> Path | None:
+    self.disabled = False
+    self.frames_written = 0
+    return self._open_new(time.monotonic())
+
+  def _flush_buf(self, force_stream_flush: bool = False) -> None:
+    if self._stream is None:
+      return
+    if self._buf:
+      self._stream.write(bytes(self._buf))
+      self._buf.clear()
+    if force_stream_flush:
+      if self._use_zstd and self._zstd_flush_arg is not None:
+        self._stream.flush(self._zstd_flush_arg)
+      else:
+        self._stream.flush()
+      if self._raw_fh is not None:
+        self._raw_fh.flush()
+
+  def write_line(self, line: bytes) -> None:
+    if self.disabled or self._stream is None or not line:
+      return
+    try:
+      self._buf.extend(f"{time.time():.6f} ".encode("ascii"))
+      self._buf.extend(line)
+      self._buf.append(10)  # LF
+      self.frames_written += 1
+      now_mono = time.monotonic()
+      if len(self._buf) >= RAW_LOG_BUF_BYTES:
+        self._flush_buf(force_stream_flush=False)
+      if (now_mono - self._last_flush_mono) >= self.flush_s:
+        self._flush_buf(force_stream_flush=True)
+        self._last_flush_mono = now_mono
+      if (now_mono - self._opened_mono) >= self.rotate_s:
+        self._open_new(now_mono)
+    except Exception:
+      self.disabled = True
+      self._close_current()
+
+  def _close_current(self) -> None:
+    try:
+      self._flush_buf(force_stream_flush=True)
+    except Exception:
+      pass
+    if self._stream is not None:
+      try:
+        self._stream.close()
+      except Exception:
+        pass
+      self._stream = None
+    if self._raw_fh is not None:
+      try:
+        self._raw_fh.close()
+      except Exception:
+        pass
+      self._raw_fh = None
+    self._path = None
+
+  def close(self) -> None:
+    self._close_current()
+    self._prune_old()
+
+
 class FailClosedSlcanSession:
   """Fail-Closed Listen-Only SLCAN session for carrot-b1-slcan-2 (ZERO TX)."""
 
@@ -831,7 +1003,12 @@ class FailClosedSlcanSession:
       self.close()
       raise
 
-  def poll_frames(self, decoder: MCanDecoder, timeout: float = 0.05) -> None:
+  def poll_frames(
+    self,
+    decoder: MCanDecoder,
+    timeout: float = 0.05,
+    raw_logger: MCanRawZstdLogger | None = None,
+  ) -> None:
     for line in self._read_lines(timeout):
       if line.startswith(b"Q"):
         q = parse_q_status(line)
@@ -841,6 +1018,8 @@ class FailClosedSlcanSession:
             self.ql_verified = False
             raise RuntimeError(f"Hardware left Listen-Only mode: {q['raw']!r}")
         continue
+      if raw_logger is not None:
+        raw_logger.write_line(line)
       decoder.note_raw_line()
       parsed = parse_slcan_std_frame(line)
       if parsed is not None:
@@ -1012,6 +1191,7 @@ def run_bridge(port_override: str | None = None, once_seconds: float | None = No
     session = FailClosedSlcanSession(port, usb_id, usb_serial)
     decoder = MCanDecoder()
     event_logger = MCanEventLogger()
+    raw_logger = MCanRawZstdLogger()
 
     try:
       session.open_listen_only()
@@ -1021,10 +1201,12 @@ def run_bridge(port_override: str | None = None, once_seconds: float | None = No
         firmware=session.firmware,
         q_raw=session.last_q["raw"] if session.last_q else "",
       )
+      raw_path = raw_logger.start()
       print(
         f"[ev9_mcan_bridge] OPEN PASS port={port} usb={usb_id} fw={session.firmware} "
         f"q={session.last_q['raw'] if session.last_q else ''} "
-        f"log={log_path if log_path else 'disabled'}",
+        f"log={log_path if log_path else 'disabled'} "
+        f"raw={raw_path if raw_path else 'disabled'}",
         flush=True,
       )
       last_pub = 0.0
@@ -1038,7 +1220,7 @@ def run_bridge(port_override: str | None = None, once_seconds: float | None = No
           stop = True
           break
 
-        session.poll_frames(decoder, timeout=0.05)
+        session.poll_frames(decoder, timeout=0.05, raw_logger=raw_logger)
 
         now = time.monotonic()
         if (now - last_hc) >= HEALTH_CHECK_INTERVAL_S:
@@ -1075,6 +1257,7 @@ def run_bridge(port_override: str | None = None, once_seconds: float | None = No
       time.sleep(2.0)
     finally:
       qc = session.close()
+      raw_logger.close()
       event_logger.close(qc=qc, decoder=decoder)
       if qc is not None:
         print(
